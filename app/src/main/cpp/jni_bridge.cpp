@@ -35,6 +35,7 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeStop(JNIEnv*, jobject) {
     if (gEngine) gEngine->stop();
 }
 
+// Transport & Groove Metronome
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetPlaying(JNIEnv*, jobject, jboolean playing) {
     engine().setPlaying(playing == JNI_TRUE);
@@ -56,8 +57,38 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetLoopBars(JNIEnv*, jobject, jin
 }
 
 JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTimeSignature(JNIEnv*, jobject, jint beatsPerBar) {
+    engine().setTimeSignature(beatsPerBar);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetCountInBars(JNIEnv*, jobject, jint bars) {
+    engine().setCountInBars(bars);
+}
+
+JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetMetronome(JNIEnv*, jobject, jboolean enabled) {
     engine().setMetronome(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetMetronomeVolume(JNIEnv*, jobject, jfloat vol) {
+    engine().setMetronomeVolume(vol);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetClickStyle(JNIEnv*, jobject, jint style) {
+    engine().setClickStyle(style);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetAccentFirstBeat(JNIEnv*, jobject, jboolean accent) {
+    engine().setAccentFirstBeat(accent == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSwing(JNIEnv*, jobject, jfloat swing) {
+    engine().setSwing(swing);
 }
 
 JNIEXPORT void JNICALL
@@ -75,6 +106,7 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetInputGain(JNIEnv*, jobject, jf
     engine().setInputGain(gain);
 }
 
+// Track Mix & Guitar/Studio FX (tracks 0..7, paramId 0..14)
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTrackGain(JNIEnv*, jobject, jint tr, jfloat g) {
     engine().setTrackGain(tr, g);
@@ -105,35 +137,36 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTrackFx(JNIEnv*, jobject, jint
     engine().setTrackFxParam(tr, paramId, val);
 }
 
+// JAM Layers (0..5)
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSetActiveScene(JNIEnv*, jobject, jint scene) {
-    engine().setActiveScene(scene);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeRecordLayer(JNIEnv*, jobject, jint layer, jboolean overdub) {
+    engine().recordLayer(layer, overdub == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeTapClip(JNIEnv*, jobject, jint tr, jint sc) {
-    engine().tapClip(tr, sc);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeToggleLayerPlay(JNIEnv*, jobject, jint layer) {
+    engine().toggleLayerPlay(layer);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeClearClip(JNIEnv*, jobject, jint tr, jint sc) {
-    engine().clearClip(tr, sc);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeClearLayer(JNIEnv*, jobject, jint layer) {
+    engine().clearLayer(layer);
 }
 
-JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeLaunchScene(JNIEnv*, jobject, jint sc) {
-    engine().launchScene(sc);
+JNIEXPORT jboolean JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeUndoLastRecording(JNIEnv*, jobject) {
+    return engine().undoLastRecording() ? JNI_TRUE : JNI_FALSE;
 }
 
-// Drums
+// Drums (Track 6)
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetDrumEnabled(JNIEnv*, jobject, jboolean en) {
     engine().setDrumEnabled(en == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSetDrumStep(JNIEnv*, jobject, jint sc, jint pad, jint st, jboolean on) {
-    engine().setDrumStep(sc, pad, st, on == JNI_TRUE);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetDrumStep(JNIEnv*, jobject, jint pad, jint st, jboolean on) {
+    engine().setDrumStep(pad, st, on == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
@@ -142,8 +175,8 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeTriggerDrumPad(JNIEnv*, jobject, 
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeClearDrumScene(JNIEnv*, jobject, jint sc) {
-    engine().clearDrumScene(sc);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeClearDrums(JNIEnv*, jobject) {
+    engine().clearDrums();
 }
 
 JNIEXPORT jboolean JNICALL
@@ -156,7 +189,7 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeClearDrumPadSample(JNIEnv*, jobje
     engine().clearDrumPadSample(pad);
 }
 
-// Synth
+// Poly Synth (Track 7)
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSynthEnabled(JNIEnv*, jobject, jboolean en) {
     engine().setSynthEnabled(en == JNI_TRUE);
@@ -168,13 +201,13 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSynthParam(JNIEnv*, jobject, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSynthSeqStep(JNIEnv*, jobject, jint sc, jint st, jint midi) {
-    engine().setSynthSeqStep(sc, st, midi);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSynthSeqStep(JNIEnv*, jobject, jint st, jint midi) {
+    engine().setSynthSeqStep(st, midi);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeClearSynthScene(JNIEnv*, jobject, jint sc) {
-    engine().clearSynthScene(sc);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeClearSynth(JNIEnv*, jobject) {
+    engine().clearSynth();
 }
 
 JNIEXPORT void JNICALL
@@ -187,36 +220,46 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSynthNoteOff(JNIEnv*, jobject, ji
     engine().synthNoteOff(midi);
 }
 
-// Song Arrangement & Linear Overdub
+// Non-Destructive ARRANGE Timeline
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSetSongBlocks(JNIEnv* env, jobject, jintArray scenesArr, jintArray barsArr) {
-    const jsize n = env->GetArrayLength(scenesArr);
-    jint* sc = env->GetIntArrayElements(scenesArr, nullptr);
-    jint* br = env->GetIntArrayElements(barsArr, nullptr);
-    std::vector<pixelabe::SongBlock> blocks;
-    blocks.reserve(n);
-    for (jsize i = 0; i < n; ++i) blocks.push_back({sc[i], br[i]});
-    env->ReleaseIntArrayElements(scenesArr, sc, JNI_ABORT);
-    env->ReleaseIntArrayElements(barsArr, br, JNI_ABORT);
-    engine().setSongBlocks(blocks);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetArrangeClips(
+    JNIEnv* env, jobject,
+    jintArray tracksArr, jintArray startsArr, jintArray trimsArr, jintArray lengthsArr,
+    jfloatArray gainsArr, jint totalBars) {
+    const jsize n = env->GetArrayLength(tracksArr);
+    jint* tr = env->GetIntArrayElements(tracksArr, nullptr);
+    jint* st = env->GetIntArrayElements(startsArr, nullptr);
+    jint* tm = env->GetIntArrayElements(trimsArr, nullptr);
+    jint* ln = env->GetIntArrayElements(lengthsArr, nullptr);
+    jfloat* gn = env->GetFloatArrayElements(gainsArr, nullptr);
+    std::vector<pixelabe::ArrangeClip> clips;
+    clips.reserve(n);
+    for (jsize i = 0; i < n; ++i) {
+        clips.push_back({tr[i], st[i], tm[i], ln[i], gn[i]});
+    }
+    env->ReleaseIntArrayElements(tracksArr, tr, JNI_ABORT);
+    env->ReleaseIntArrayElements(startsArr, st, JNI_ABORT);
+    env->ReleaseIntArrayElements(trimsArr, tm, JNI_ABORT);
+    env->ReleaseIntArrayElements(lengthsArr, ln, JNI_ABORT);
+    env->ReleaseFloatArrayElements(gainsArr, gn, JNI_ABORT);
+    engine().setArrangeClips(clips, totalBars);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeStartSong(JNIEnv*, jobject, jboolean recLinear) {
-    engine().startSongPlayback(recLinear == JNI_TRUE);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeStartArrange(JNIEnv*, jobject, jint startBar) {
+    engine().startArrangePlayback(startBar);
 }
 
 JNIEXPORT void JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeClearLinear(JNIEnv*, jobject) {
-    engine().clearLinearOverdub();
+Java_com_pixelabe_daw_audio_NativeEngine_nativeExitArrange(JNIEnv*, jobject) {
+    engine().exitArrangeMode();
 }
 
-// Telemetry & Waveforms
+// Telemetry (42 floats) & Waveforms
 JNIEXPORT jfloatArray JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativePollTelemetry(JNIEnv* env, jobject) {
     const auto t = engine().getTelemetry();
-    // [0..20] header (21 floats) + [21..27] 7 track peaks + [28..43] 4*4 audio clip states = 44 floats
-    constexpr int kLen = 21 + pixelabe::kTotalTracks + (pixelabe::kAudioTracks * pixelabe::kMaxScenes);
+    constexpr int kLen = 22 + pixelabe::kTotalTracks + (pixelabe::kAudioLayers * 2); // 42
     float buf[kLen];
     buf[0] = t.running ? 1.0f : 0.0f;
     buf[1] = t.playing ? 1.0f : 0.0f;
@@ -228,23 +271,22 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativePollTelemetry(JNIEnv* env, jobjec
     buf[7] = t.loopProgress;
     buf[8] = t.bpm;
     buf[9] = static_cast<float>(t.loopBars);
-    buf[10] = static_cast<float>(t.sampleRate);
-    buf[11] = static_cast<float>(t.framesPerBurst);
-    buf[12] = t.estimatedLatencyMs;
-    buf[13] = t.inputPeak;
-    buf[14] = t.masterPeakL;
-    buf[15] = t.masterPeakR;
-    buf[16] = static_cast<float>(t.activeScene);
-    buf[17] = t.songMode ? 1.0f : 0.0f;
-    buf[18] = static_cast<float>(t.currentSongBlock);
-    buf[19] = t.songProgress;
-    buf[20] = static_cast<float>(t.linearState);
+    buf[10] = t.freeLength ? 1.0f : 0.0f;
+    buf[11] = static_cast<float>(t.sampleRate);
+    buf[12] = static_cast<float>(t.framesPerBurst);
+    buf[13] = t.estimatedLatencyMs;
+    buf[14] = t.inputPeak;
+    buf[15] = t.masterPeakL;
+    buf[16] = t.masterPeakR;
+    buf[17] = t.arrangeMode ? 1.0f : 0.0f;
+    buf[18] = static_cast<float>(t.arrangeBar);
+    buf[19] = t.arrangeProgress;
+    buf[20] = t.canUndo ? 1.0f : 0.0f;
+    buf[21] = static_cast<float>(t.recordingLayer);
 
-    for (int i = 0; i < pixelabe::kTotalTracks; ++i) buf[21 + i] = t.trackPeaks[i];
-    int idx = 21 + pixelabe::kTotalTracks;
-    for (int tr = 0; tr < pixelabe::kAudioTracks; ++tr)
-        for (int sc = 0; sc < pixelabe::kMaxScenes; ++sc)
-            buf[idx++] = static_cast<float>(t.clipStates[tr][sc]);
+    for (int i = 0; i < pixelabe::kTotalTracks; ++i) buf[22 + i] = t.trackPeaks[i];
+    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[30 + l] = static_cast<float>(t.layerStates[l]);
+    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[36 + l] = static_cast<float>(t.layerBars[l]);
 
     jfloatArray out = env->NewFloatArray(kLen);
     if (out) env->SetFloatArrayRegion(out, 0, kLen, buf);
@@ -252,52 +294,34 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativePollTelemetry(JNIEnv* env, jobjec
 }
 
 JNIEXPORT jfloatArray JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeGetClipPeaks(JNIEnv* env, jobject, jint tr, jint sc) {
-    const auto p = engine().getClipPeaks(tr, sc);
+Java_com_pixelabe_daw_audio_NativeEngine_nativeGetLayerPeaks(JNIEnv* env, jobject, jint layer) {
+    const auto p = engine().getLayerPeaks(layer);
     jfloatArray out = env->NewFloatArray(static_cast<jsize>(p.size()));
     if (out && !p.empty()) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(p.size()), p.data());
     return out;
 }
 
-JNIEXPORT jfloatArray JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeGetLinearPeaks(JNIEnv* env, jobject) {
-    const auto p = engine().getLinearPeaks();
-    jfloatArray out = env->NewFloatArray(static_cast<jsize>(p.size()));
-    if (out && !p.empty()) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(p.size()), p.data());
-    return out;
-}
-
-// WAV Save/Load & Export
+// WAV Save/Load & Offline Export
 JNIEXPORT jboolean JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSaveClipWav(JNIEnv* env, jobject, jint tr, jint sc, jstring path) {
-    return engine().saveClipWav(tr, sc, jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSaveLayerWav(JNIEnv* env, jobject, jint layer, jstring path) {
+    return engine().saveLayerWav(layer, jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeLoadClipWav(JNIEnv* env, jobject, jint tr, jint sc, jstring path) {
-    return engine().loadClipWav(tr, sc, jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeSaveLinearWav(JNIEnv* env, jobject, jstring path) {
-    return engine().saveLinearWav(jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_pixelabe_daw_audio_NativeEngine_nativeLoadLinearWav(JNIEnv* env, jobject, jstring path) {
-    return engine().loadLinearWav(jstrToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+Java_com_pixelabe_daw_audio_NativeEngine_nativeLoadLayerWav(JNIEnv* env, jobject, jint layer, jstring path, jint barsHint) {
+    return engine().loadLayerWav(layer, jstrToStd(env, path), barsHint) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeExportMixdown(
-    JNIEnv* env, jobject, jstring path, jboolean useSong, jint fallbackBars) {
-    return engine().exportMixdownWav(jstrToStd(env, path), useSong == JNI_TRUE, fallbackBars) ? JNI_TRUE : JNI_FALSE;
+    JNIEnv* env, jobject, jstring path, jboolean useArrange, jint fallbackBars) {
+    return engine().exportMixdownWav(jstrToStd(env, path), useArrange == JNI_TRUE, fallbackBars) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeExportStem(
-    JNIEnv* env, jobject, jint trackIdx, jstring path, jboolean useSong, jint fallbackBars) {
-    return engine().exportTrackStemWav(trackIdx, jstrToStd(env, path), useSong == JNI_TRUE, fallbackBars) ? JNI_TRUE : JNI_FALSE;
+    JNIEnv* env, jobject, jint trackIdx, jstring path, jboolean useArrange, jint fallbackBars) {
+    return engine().exportTrackStemWav(trackIdx, jstrToStd(env, path), useArrange == JNI_TRUE, fallbackBars) ? JNI_TRUE : JNI_FALSE;
 }
 
 } // extern "C"

@@ -1,14 +1,17 @@
 package com.pixelabe.daw.audio
 
 import android.content.Context
-import com.pixelabe.daw.model.ClipState
+import com.pixelabe.daw.model.ArrangeClipUi
+import com.pixelabe.daw.model.ClickStyleOption
 import com.pixelabe.daw.model.DrumUiState
+import com.pixelabe.daw.model.FxPreset
 import com.pixelabe.daw.model.FxRackUiState
+import com.pixelabe.daw.model.LayerState
 import com.pixelabe.daw.model.ProjectSummary
-import com.pixelabe.daw.model.SongBlockUi
 import com.pixelabe.daw.model.StudioUiState
 import com.pixelabe.daw.model.SynthScale
 import com.pixelabe.daw.model.SynthUiState
+import com.pixelabe.daw.model.TimeSignatureOption
 import com.pixelabe.daw.model.defaultTracks
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,12 +25,49 @@ class ProjectStore(private val context: Context) {
     private val projectsRoot: File
         get() = File(context.filesDir, "projects").apply { mkdirs() }
 
+    private val presetsFile: File
+        get() = File(context.filesDir, "fx_presets.json")
+
     private fun slugify(name: String): String =
         name.trim().lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]+"), "_")
             .trim('_')
             .take(36)
-            .ifBlank { "session" }
+            .ifBlank { "jam_session" }
+
+    // ── Custom Guitar / Studio FX Presets ──────────────────────────────────
+
+    fun loadCustomPresets(): List<FxPreset> {
+        if (!presetsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(presetsFile.readText())
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                FxPreset(
+                    name = o.optString("name", "Custom ${i + 1}"),
+                    fx = fxFromJson(o.optJSONObject("fx")),
+                    isCustom = true,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomPreset(name: String, fx: FxRackUiState): List<FxPreset> {
+        val clean = name.trim().take(24).ifBlank { "My Tone" }
+        val existing = loadCustomPresets().filterNot { it.name.equals(clean, ignoreCase = true) }
+        val updated = existing + FxPreset(clean, fx, isCustom = true)
+        val arr = JSONArray()
+        updated.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("name", p.name)
+                put("fx", fxToJson(p.fx))
+            })
+        }
+        presetsFile.writeText(arr.toString(2))
+        return updated
+    }
+
+    // ── Projects ───────────────────────────────────────────────────────────
 
     fun listProjects(): List<ProjectSummary> {
         val fmt = SimpleDateFormat("MMM d · HH:mm", Locale.US)
@@ -49,85 +89,61 @@ class ProjectStore(private val context: Context) {
 
     fun saveProject(state: StudioUiState, engine: NativeEngine): Result<String> {
         return try {
-            val cleanName = state.projectName.trim().ifBlank { "Untitled Session" }
+            val cleanName = state.projectName.trim().ifBlank { "Guitar Jam" }
             val dir = File(projectsRoot, slugify(cleanName)).apply { mkdirs() }
 
-            // Save recorded audio loop clips
-            for (t in 0 until 4) {
-                for (sc in 0 until 4) {
-                    val wavFile = File(dir, "clip_t${t}_s${sc}.wav")
-                    val clip = state.tracks[t].clips[sc]
-                    if (clip.state != ClipState.EMPTY) {
-                        engine.nativeSaveClipWav(t, sc, wavFile.absolutePath)
-                    } else if (wavFile.exists()) {
-                        wavFile.delete()
-                    }
+            for (l in 0 until 6) {
+                val wavFile = File(dir, "layer_${l}.wav")
+                val tr = state.tracks[l]
+                if (tr.layerState != LayerState.EMPTY) {
+                    engine.nativeSaveLayerWav(l, wavFile.absolutePath)
+                } else if (wavFile.exists()) {
+                    wavFile.delete()
                 }
             }
 
-            // Save linear overdub if present
-            val linFile = File(dir, "linear.wav")
-            if (state.linearState != ClipState.EMPTY) {
-                engine.nativeSaveLinearWav(linFile.absolutePath)
-            } else if (linFile.exists()) {
-                linFile.delete()
-            }
-
             val root = JSONObject().apply {
-                put("version", 2)
+                put("version", 3)
                 put("name", cleanName)
                 put("bpm", state.bpm.toDouble())
                 put("loopBars", state.loopBars)
-                put("activeScene", state.activeScene)
+                put("freeLength", state.freeLength)
+                put("timeSig", state.timeSig.beatsPerBar)
+                put("countInBars", state.countInBars)
                 put("metronome", state.metronomeEnabled)
-                put("inputGain", state.inputGain.toDouble())
-                put("latencyCompMs", state.latencyCompMs.toDouble())
+                put("metronomeVolume", state.metronomeVolume.toDouble())
+                put("clickStyle", state.clickStyle.code)
+                put("accentBeat1", state.accentBeat1)
+                put("swing", state.swing.toDouble())
+                put("selectedLayerCount", state.selectedLayerCount)
+                put("arrangeTotalBars", state.arrangeTotalBars)
 
-                // Tracks + FX
                 val tracksArr = JSONArray()
                 state.tracks.forEach { tr ->
-                    val fxObj = JSONObject().apply {
-                        put("eqLowDb", tr.fx.eqLowDb.toDouble())
-                        put("eqMidDb", tr.fx.eqMidDb.toDouble())
-                        put("eqHighDb", tr.fx.eqHighDb.toDouble())
-                        put("filterCutoff", tr.fx.filterCutoff.toDouble())
-                        put("filterReso", tr.fx.filterReso.toDouble())
-                        put("drive", tr.fx.drive.toDouble())
-                        put("comp", tr.fx.comp.toDouble())
-                        put("delayMix", tr.fx.delayMix.toDouble())
-                        put("delayFeedback", tr.fx.delayFeedback.toDouble())
-                        put("delayDiv", tr.fx.delayDiv)
-                        put("reverbMix", tr.fx.reverbMix.toDouble())
-                        put("reverbSize", tr.fx.reverbSize.toDouble())
-                    }
                     tracksArr.put(JSONObject().apply {
+                        put("name", tr.name)
                         put("gain", tr.gain.toDouble())
                         put("pan", tr.pan.toDouble())
                         put("muted", tr.muted)
                         put("solo", tr.solo)
-                        put("fx", fxObj)
+                        put("recordedBars", tr.recordedBars)
+                        put("fx", fxToJson(tr.fx))
                     })
                 }
                 put("tracks", tracksArr)
 
-                // Drums
                 val drumObj = JSONObject().apply {
                     put("enabled", state.drums.enabled)
-                    val scenesArr = JSONArray()
-                    state.drums.patterns.forEach { sc ->
-                        val padsArr = JSONArray()
-                        sc.forEach { padSteps ->
-                            val stArr = JSONArray()
-                            padSteps.forEach { stArr.put(it) }
-                            padsArr.put(stArr)
-                        }
-                        scenesArr.put(padsArr)
+                    val padsArr = JSONArray()
+                    state.drums.patterns.forEach { padSteps ->
+                        val stArr = JSONArray()
+                        padSteps.forEach { stArr.put(it) }
+                        padsArr.put(stArr)
                     }
-                    put("patterns", scenesArr)
+                    put("patterns", padsArr)
                 }
                 put("drums", drumObj)
 
-                // Synth
                 val synthObj = JSONObject().apply {
                     put("enabled", state.synth.enabled)
                     put("waveMix", state.synth.waveMix.toDouble())
@@ -136,25 +152,23 @@ class ProjectStore(private val context: Context) {
                     put("drive", state.synth.drive.toDouble())
                     put("scale", state.synth.scale.name)
                     put("rootMidi", state.synth.rootMidi)
-                    val seqArr = JSONArray()
-                    state.synth.seqNotes.forEach { sc ->
-                        val stArr = JSONArray()
-                        sc.forEach { stArr.put(it) }
-                        seqArr.put(stArr)
-                    }
-                    put("seqNotes", seqArr)
+                    val stArr = JSONArray()
+                    state.synth.seqNotes.forEach { stArr.put(it) }
+                    put("seqNotes", stArr)
                 }
                 put("synth", synthObj)
 
-                // Song arrangement blocks
-                val blocksArr = JSONArray()
-                state.songBlocks.forEach { b ->
-                    blocksArr.put(JSONObject().apply {
-                        put("scene", b.scene)
-                        put("bars", b.bars)
+                val arrClips = JSONArray()
+                state.arrangeClips.forEach { cl ->
+                    arrClips.put(JSONObject().apply {
+                        put("trackIdx", cl.trackIdx)
+                        put("startBar", cl.startBar)
+                        put("trimStartBars", cl.trimStartBars)
+                        put("lengthBars", cl.lengthBars)
+                        put("gain", cl.gain.toDouble())
                     })
                 }
-                put("songBlocks", blocksArr)
+                put("arrangeClips", arrClips)
             }
 
             File(dir, "project.json").writeText(root.toString(2))
@@ -178,70 +192,50 @@ class ProjectStore(private val context: Context) {
             engine.nativeStopTransport()
 
             val name = root.optString("name", slug)
-            val bpm = root.optDouble("bpm", 115.0).toFloat().coerceIn(40f, 220f)
-            val loopBars = root.optInt("loopBars", 4).coerceIn(1, 8)
-            val activeScene = root.optInt("activeScene", 0).coerceIn(0, 3)
+            val bpm = root.optDouble("bpm", 120.0).toFloat().coerceIn(40f, 220f)
+            val freeLength = root.optBoolean("freeLength", false)
+            val loopBars = root.optInt("loopBars", 8).coerceIn(1, 32)
+            val tsBeats = root.optInt("timeSig", 4)
+            val timeSig = TimeSignatureOption.entries.firstOrNull { it.beatsPerBar == tsBeats }
+                ?: TimeSignatureOption.FOUR_FOUR
+            val countInBars = root.optInt("countInBars", 2).coerceIn(0, 2)
             val metronome = root.optBoolean("metronome", true)
-            val inputGain = root.optDouble("inputGain", 2.0).toFloat()
-            val latencyCompMs = root.optDouble("latencyCompMs", 20.0).toFloat()
+            val metroVol = root.optDouble("metronomeVolume", 0.65).toFloat()
+            val clickCode = root.optInt("clickStyle", 0)
+            val clickStyle = ClickStyleOption.entries.firstOrNull { it.code == clickCode }
+                ?: ClickStyleOption.CLASSIC
+            val accent = root.optBoolean("accentBeat1", true)
+            val swing = root.optDouble("swing", 0.0).toFloat()
+            val layerCount = root.optInt("selectedLayerCount", 1).coerceIn(1, 6)
+            val arrTotalBars = root.optInt("arrangeTotalBars", 32).coerceIn(8, 128)
 
             engine.nativeSetBpm(bpm)
-            engine.nativeSetLoopBars(loopBars)
-            engine.nativeSetActiveScene(activeScene)
+            engine.nativeSetTimeSignature(timeSig.beatsPerBar)
+            engine.nativeSetLoopBars(if (freeLength) 0 else loopBars)
+            engine.nativeSetCountInBars(countInBars)
             engine.nativeSetMetronome(metronome)
-            engine.nativeSetInputGain(inputGain)
-            engine.nativeSetLatencyCompMs(latencyCompMs)
+            engine.nativeSetMetronomeVolume(metroVol)
+            engine.nativeSetClickStyle(clickStyle.code)
+            engine.nativeSetAccentFirstBeat(accent)
+            engine.nativeSetSwing(swing)
 
-            // Reload audio clips
-            for (t in 0 until 4) {
-                for (sc in 0 until 4) {
-                    val wavFile = File(dir, "clip_t${t}_s${sc}.wav")
-                    if (wavFile.exists()) {
-                        engine.nativeLoadClipWav(t, sc, wavFile.absolutePath)
-                    } else {
-                        engine.nativeClearClip(t, sc)
-                    }
-                }
-            }
-            val linFile = File(dir, "linear.wav")
-            if (linFile.exists()) {
-                engine.nativeLoadLinearWav(linFile.absolutePath)
-            } else {
-                engine.nativeClearLinear()
-            }
-
-            // Tracks + FX
             val baseTracks = defaultTracks().toMutableList()
             val tracksArr = root.optJSONArray("tracks")
             if (tracksArr != null) {
                 for (i in 0 until minOf(tracksArr.length(), baseTracks.size)) {
                     val o = tracksArr.getJSONObject(i)
-                    val fxO = o.optJSONObject("fx")
-                    val fx = if (fxO != null) {
-                        FxRackUiState(
-                            eqLowDb = fxO.optDouble("eqLowDb", 0.0).toFloat(),
-                            eqMidDb = fxO.optDouble("eqMidDb", 0.0).toFloat(),
-                            eqHighDb = fxO.optDouble("eqHighDb", 0.0).toFloat(),
-                            filterCutoff = fxO.optDouble("filterCutoff", 1.0).toFloat(),
-                            filterReso = fxO.optDouble("filterReso", 0.08).toFloat(),
-                            drive = fxO.optDouble("drive", 0.0).toFloat(),
-                            comp = fxO.optDouble("comp", 0.0).toFloat(),
-                            delayMix = fxO.optDouble("delayMix", 0.0).toFloat(),
-                            delayFeedback = fxO.optDouble("delayFeedback", 0.35).toFloat(),
-                            delayDiv = fxO.optInt("delayDiv", 1),
-                            reverbMix = fxO.optDouble("reverbMix", 0.0).toFloat(),
-                            reverbSize = fxO.optDouble("reverbSize", 0.55).toFloat(),
-                        )
-                    } else FxRackUiState()
-
+                    val fx = fxFromJson(o.optJSONObject("fx"))
                     val gain = o.optDouble("gain", 0.85).toFloat()
                     val pan = o.optDouble("pan", 0.0).toFloat()
                     val muted = o.optBoolean("muted", false)
                     val solo = o.optBoolean("solo", false)
-                    baseTracks[i] = baseTracks[i].copy(
-                        gain = gain, pan = pan, muted = muted, solo = solo, fx = fx
-                    )
+                    val recBars = o.optInt("recordedBars", 0)
+                    val trName = o.optString("name", baseTracks[i].name)
 
+                    baseTracks[i] = baseTracks[i].copy(
+                        name = trName, gain = gain, pan = pan, muted = muted, solo = solo,
+                        recordedBars = recBars, fx = fx,
+                    )
                     engine.nativeSetTrackGain(i, gain)
                     engine.nativeSetTrackPan(i, pan)
                     engine.nativeSetTrackMute(i, muted)
@@ -250,22 +244,26 @@ class ProjectStore(private val context: Context) {
                 }
             }
 
+            for (l in 0 until 6) {
+                val wavFile = File(dir, "layer_${l}.wav")
+                if (wavFile.exists()) {
+                    engine.nativeLoadLayerWav(l, wavFile.absolutePath, baseTracks[l].recordedBars)
+                } else {
+                    engine.nativeClearLayer(l)
+                }
+            }
+
             // Drums
             val drumO = root.optJSONObject("drums")
             val drumEnabled = drumO?.optBoolean("enabled", false) ?: false
             engine.nativeSetDrumEnabled(drumEnabled)
-            val drumPatterns = MutableList(4) { sc ->
-                MutableList(6) { pad ->
-                    MutableList(16) { st ->
-                        val v = drumO?.optJSONArray("patterns")
-                            ?.optJSONArray(sc)
-                            ?.optJSONArray(pad)
-                            ?.optBoolean(st, false) ?: false
-                        engine.nativeSetDrumStep(sc, pad, st, v)
-                        v
-                    }.toList()
-                }.toList()
-            }.toList()
+            val drumPatterns = List(6) { pad ->
+                List(16) { st ->
+                    val v = drumO?.optJSONArray("patterns")?.optJSONArray(pad)?.optBoolean(st, false) ?: false
+                    engine.nativeSetDrumStep(pad, st, v)
+                    v
+                }
+            }
 
             // Synth
             val synO = root.optJSONObject("synth")
@@ -284,60 +282,62 @@ class ProjectStore(private val context: Context) {
             engine.nativeSetSynthParam(1, synCut)
             engine.nativeSetSynthParam(2, synDec)
             engine.nativeSetSynthParam(3, synDrv)
+            val synthSeq = List(16) { st ->
+                val n = synO?.optJSONArray("seqNotes")?.optInt(st, -1) ?: -1
+                engine.nativeSetSynthSeqStep(st, n)
+                n
+            }
 
-            val synthSeq = MutableList(4) { sc ->
-                MutableList(16) { st ->
-                    val note = synO?.optJSONArray("seqNotes")
-                        ?.optJSONArray(sc)
-                        ?.optInt(st, -1) ?: -1
-                    engine.nativeSetSynthSeqStep(sc, st, note)
-                    note
-                }.toList()
-            }.toList()
-
-            // Song blocks
-            val blocks = mutableListOf<SongBlockUi>()
-            val blocksArr = root.optJSONArray("songBlocks")
-            if (blocksArr != null && blocksArr.length() > 0) {
-                for (i in 0 until blocksArr.length()) {
-                    val bo = blocksArr.getJSONObject(i)
-                    blocks += SongBlockUi(
+            // Arrange clips
+            val arrClips = mutableListOf<ArrangeClipUi>()
+            val arrJson = root.optJSONArray("arrangeClips")
+            if (arrJson != null) {
+                for (i in 0 until arrJson.length()) {
+                    val o = arrJson.getJSONObject(i)
+                    arrClips += ArrangeClipUi(
                         id = System.nanoTime() + i,
-                        scene = bo.optInt("scene", 0).coerceIn(0, 3),
-                        bars = bo.optInt("bars", 4).coerceIn(1, 16),
+                        trackIdx = o.optInt("trackIdx", 0),
+                        startBar = o.optInt("startBar", 0),
+                        trimStartBars = o.optInt("trimStartBars", 0),
+                        lengthBars = o.optInt("lengthBars", 4),
+                        gain = o.optDouble("gain", 1.0).toFloat(),
                     )
                 }
-            } else {
-                blocks += SongBlockUi(1L, 0, 4)
             }
-            engine.pushSongBlocks(blocks)
+            engine.pushArrangeClips(arrClips, arrTotalBars)
 
-            val loadedState = currentState.copy(
-                projectName = name,
-                bpm = bpm,
-                loopBars = loopBars,
-                activeScene = activeScene,
-                metronomeEnabled = metronome,
-                inputGain = inputGain,
-                latencyCompMs = latencyCompMs,
-                tracks = baseTracks,
-                drums = DrumUiState(enabled = drumEnabled, patterns = drumPatterns),
-                synth = SynthUiState(
-                    enabled = synEnabled,
-                    waveMix = synWave,
-                    cutoff = synCut,
-                    decay = synDec,
-                    drive = synDrv,
-                    scale = synScale,
-                    rootMidi = synRoot,
-                    seqNotes = synthSeq,
-                ),
-                songBlocks = blocks,
-                linearPeaks = engine.nativeGetLinearPeaks().toList(),
-                savedProjects = listProjects(),
-                statusMessage = "Loaded \"$name\"",
+            Result.success(
+                currentState.copy(
+                    projectName = name,
+                    bpm = bpm,
+                    loopBars = loopBars,
+                    freeLength = freeLength,
+                    timeSig = timeSig,
+                    countInBars = countInBars,
+                    metronomeEnabled = metronome,
+                    metronomeVolume = metroVol,
+                    clickStyle = clickStyle,
+                    accentBeat1 = accent,
+                    swing = swing,
+                    selectedLayerCount = layerCount,
+                    tracks = baseTracks,
+                    drums = DrumUiState(enabled = drumEnabled, patterns = drumPatterns),
+                    synth = SynthUiState(
+                        enabled = synEnabled,
+                        waveMix = synWave,
+                        cutoff = synCut,
+                        decay = synDec,
+                        drive = synDrv,
+                        scale = synScale,
+                        rootMidi = synRoot,
+                        seqNotes = synthSeq,
+                    ),
+                    arrangeTotalBars = arrTotalBars,
+                    arrangeClips = arrClips,
+                    savedProjects = listProjects(),
+                    statusMessage = "Loaded \"$name\"",
+                )
             )
-            Result.success(loadedState)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -349,19 +349,61 @@ class ProjectStore(private val context: Context) {
     }
 
     companion object {
+        fun fxToJson(fx: FxRackUiState): JSONObject = JSONObject().apply {
+            put("eqLowDb", fx.eqLowDb.toDouble())
+            put("eqMidDb", fx.eqMidDb.toDouble())
+            put("eqHighDb", fx.eqHighDb.toDouble())
+            put("filterCutoff", fx.filterCutoff.toDouble())
+            put("filterReso", fx.filterReso.toDouble())
+            put("ampMode", fx.ampMode)
+            put("drive", fx.drive.toDouble())
+            put("comp", fx.comp.toDouble())
+            put("chorusMix", fx.chorusMix.toDouble())
+            put("phaserMix", fx.phaserMix.toDouble())
+            put("delayMix", fx.delayMix.toDouble())
+            put("delayFeedback", fx.delayFeedback.toDouble())
+            put("delayDiv", fx.delayDiv)
+            put("reverbMix", fx.reverbMix.toDouble())
+            put("reverbSize", fx.reverbSize.toDouble())
+        }
+
+        fun fxFromJson(o: JSONObject?): FxRackUiState {
+            if (o == null) return FxRackUiState()
+            return FxRackUiState(
+                eqLowDb = o.optDouble("eqLowDb", 0.0).toFloat(),
+                eqMidDb = o.optDouble("eqMidDb", 0.0).toFloat(),
+                eqHighDb = o.optDouble("eqHighDb", 0.0).toFloat(),
+                filterCutoff = o.optDouble("filterCutoff", 1.0).toFloat(),
+                filterReso = o.optDouble("filterReso", 0.08).toFloat(),
+                ampMode = o.optInt("ampMode", 0),
+                drive = o.optDouble("drive", 0.0).toFloat(),
+                comp = o.optDouble("comp", 0.0).toFloat(),
+                chorusMix = o.optDouble("chorusMix", 0.0).toFloat(),
+                phaserMix = o.optDouble("phaserMix", 0.0).toFloat(),
+                delayMix = o.optDouble("delayMix", 0.0).toFloat(),
+                delayFeedback = o.optDouble("delayFeedback", 0.35).toFloat(),
+                delayDiv = o.optInt("delayDiv", 1),
+                reverbMix = o.optDouble("reverbMix", 0.0).toFloat(),
+                reverbSize = o.optDouble("reverbSize", 0.55).toFloat(),
+            )
+        }
+
         fun pushFxToEngine(engine: NativeEngine, trackIdx: Int, fx: FxRackUiState) {
             engine.nativeSetTrackFx(trackIdx, 0, fx.eqLowDb)
             engine.nativeSetTrackFx(trackIdx, 1, fx.eqMidDb)
             engine.nativeSetTrackFx(trackIdx, 2, fx.eqHighDb)
             engine.nativeSetTrackFx(trackIdx, 3, fx.filterCutoff)
             engine.nativeSetTrackFx(trackIdx, 4, fx.filterReso)
-            engine.nativeSetTrackFx(trackIdx, 5, fx.drive)
-            engine.nativeSetTrackFx(trackIdx, 6, fx.comp)
-            engine.nativeSetTrackFx(trackIdx, 7, fx.delayMix)
-            engine.nativeSetTrackFx(trackIdx, 8, fx.delayFeedback)
-            engine.nativeSetTrackFx(trackIdx, 9, fx.delayDiv.toFloat())
-            engine.nativeSetTrackFx(trackIdx, 10, fx.reverbMix)
-            engine.nativeSetTrackFx(trackIdx, 11, fx.reverbSize)
+            engine.nativeSetTrackFx(trackIdx, 5, fx.ampMode.toFloat())
+            engine.nativeSetTrackFx(trackIdx, 6, fx.drive)
+            engine.nativeSetTrackFx(trackIdx, 7, fx.comp)
+            engine.nativeSetTrackFx(trackIdx, 8, fx.chorusMix)
+            engine.nativeSetTrackFx(trackIdx, 9, fx.phaserMix)
+            engine.nativeSetTrackFx(trackIdx, 10, fx.delayMix)
+            engine.nativeSetTrackFx(trackIdx, 11, fx.delayFeedback)
+            engine.nativeSetTrackFx(trackIdx, 12, fx.delayDiv.toFloat())
+            engine.nativeSetTrackFx(trackIdx, 13, fx.reverbMix)
+            engine.nativeSetTrackFx(trackIdx, 14, fx.reverbSize)
         }
     }
 }

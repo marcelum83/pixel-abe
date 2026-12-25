@@ -2,16 +2,44 @@ package com.pixelabe.daw.model
 
 import androidx.compose.ui.graphics.Color
 
-enum class StudioTab(val label: String) {
-    TRACKS("TRACKS"),
-    PLAY("PLAY"),
-    FX("FX"),
-    SONG("SONG"),
+enum class StudioMode(val label: String) {
+    JAM("JAM"),
+    ARRANGE("ARRANGE"),
+}
+
+enum class JamOverlay {
+    NONE,
+    GROOVE,
+    DRUMS_SYNTH,
+    FX,
+    PROJECTS,
 }
 
 enum class PlayInstrument(val label: String) {
     DRUMS("808 DRUMS"),
     SYNTH("POLY SYNTH"),
+}
+
+enum class ClickStyleOption(val code: Int, val label: String) {
+    CLASSIC(0, "Classic Click"),
+    WOODBLOCK(1, "Woodblock"),
+    CLOSED_HAT(2, "Hi-Hat"),
+    RIMSHOT(3, "Rimshot"),
+    KICK_SNARE(4, "Kick & Snare"),
+    GROOVE_808(5, "808 Groove"),
+}
+
+enum class TimeSignatureOption(val beatsPerBar: Int, val label: String) {
+    FOUR_FOUR(4, "4/4"),
+    THREE_FOUR(3, "3/4"),
+    SIX_EIGHT(6, "6/8"),
+}
+
+enum class AmpSimMode(val code: Int, val label: String) {
+    OFF(0, "Direct"),
+    CLEAN(1, "Clean Twin"),
+    CRUNCH(2, "Crunch"),
+    LEAD(3, "Lead Stack"),
 }
 
 enum class SynthScale(val label: String, val intervals: List<Int>) {
@@ -21,16 +49,15 @@ enum class SynthScale(val label: String, val intervals: List<Int>) {
     BLUES("Blues", listOf(0, 3, 5, 6, 7, 10, 12, 15, 17, 18, 19, 22)),
 }
 
-enum class ClipState(val code: Int) {
+enum class LayerState(val code: Int) {
     EMPTY(0),
     COUNT_IN(1),
     RECORDING(2),
-    QUEUED_PLAY(3),
-    PLAYING(4),
-    STOPPED(5);
+    PLAYING(3),
+    STOPPED(4);
 
     companion object {
-        fun fromCode(code: Int): ClipState = entries.firstOrNull { it.code == code } ?: EMPTY
+        fun fromCode(code: Int): LayerState = entries.firstOrNull { it.code == code } ?: EMPTY
     }
 }
 
@@ -49,78 +76,118 @@ data class AudioDeviceOption(
     val isUsb: Boolean,
 )
 
-data class ClipSlotUi(
-    val scene: Int,
-    val state: ClipState = ClipState.EMPTY,
-    val peaks: List<Float> = emptyList(),
-)
-
 data class FxRackUiState(
-    val eqLowDb: Float = 0f,         // param 0: -12..12
-    val eqMidDb: Float = 0f,         // param 1: -12..12
-    val eqHighDb: Float = 0f,        // param 2: -12..12
-    val filterCutoff: Float = 1f,    // param 3: 0..1
-    val filterReso: Float = 0.08f,   // param 4: 0..0.82
-    val drive: Float = 0f,           // param 5: 0..1
-    val comp: Float = 0f,            // param 6: 0..1
-    val delayMix: Float = 0f,        // param 7: 0..0.85
-    val delayFeedback: Float = 0.35f,// param 8: 0..0.82
-    val delayDiv: Int = 1,           // param 9: 0=1/8, 1=3/16, 2=1/4, 3=1/2
-    val reverbMix: Float = 0f,       // param 10: 0..0.85
-    val reverbSize: Float = 0.55f,   // param 11: 0.1..0.92
+    val eqLowDb: Float = 0f,         // 0
+    val eqMidDb: Float = 0f,         // 1
+    val eqHighDb: Float = 0f,        // 2
+    val filterCutoff: Float = 1f,    // 3
+    val filterReso: Float = 0.08f,   // 4
+    val ampMode: Int = 0,            // 5 (0=Off, 1=Clean, 2=Crunch, 3=Lead)
+    val drive: Float = 0f,           // 6
+    val comp: Float = 0f,            // 7
+    val chorusMix: Float = 0f,       // 8
+    val phaserMix: Float = 0f,       // 9
+    val delayMix: Float = 0f,        // 10
+    val delayFeedback: Float = 0.35f,// 11
+    val delayDiv: Int = 1,           // 12 (0=1/8, 1=3/16, 2=1/4, 3=1/2)
+    val reverbMix: Float = 0f,       // 13
+    val reverbSize: Float = 0.55f,   // 14
 ) {
     fun hasActiveFx(): Boolean =
-        kotlin.math.abs(eqLowDb) > 0.3f ||
+        ampMode > 0 ||
+            kotlin.math.abs(eqLowDb) > 0.3f ||
             kotlin.math.abs(eqMidDb) > 0.3f ||
             kotlin.math.abs(eqHighDb) > 0.3f ||
             filterCutoff < 0.96f ||
             drive > 0.02f ||
             comp > 0.02f ||
+            chorusMix > 0.02f ||
+            phaserMix > 0.02f ||
             delayMix > 0.02f ||
             reverbMix > 0.02f
 }
 
+data class FxPreset(
+    val name: String,
+    val fx: FxRackUiState,
+    val isCustom: Boolean = false,
+)
+
+val BUILTIN_FX_PRESETS = listOf(
+    FxPreset("Bypass", FxRackUiState()),
+    FxPreset(
+        "Clean Twin",
+        FxRackUiState(ampMode = 1, eqLowDb = 1.5f, eqHighDb = 2.0f, comp = 0.32f, reverbMix = 0.24f, reverbSize = 0.58f),
+    ),
+    FxPreset(
+        "Warm Crunch",
+        FxRackUiState(ampMode = 2, drive = 0.30f, eqLowDb = 1.0f, eqMidDb = 2.5f, comp = 0.28f, reverbMix = 0.16f),
+    ),
+    FxPreset(
+        "Lead Stack",
+        FxRackUiState(ampMode = 3, drive = 0.55f, eqMidDb = 3.0f, eqHighDb = 1.5f, delayMix = 0.28f, delayFeedback = 0.42f, delayDiv = 1, reverbMix = 0.24f),
+    ),
+    FxPreset(
+        "Dream Chorus",
+        FxRackUiState(ampMode = 1, chorusMix = 0.62f, delayMix = 0.30f, delayFeedback = 0.40f, delayDiv = 1, reverbMix = 0.38f, reverbSize = 0.72f),
+    ),
+    FxPreset(
+        "Funk Phaser",
+        FxRackUiState(ampMode = 1, comp = 0.45f, phaserMix = 0.65f, eqHighDb = 2.0f),
+    ),
+    FxPreset(
+        "Ambient Wash",
+        FxRackUiState(ampMode = 1, chorusMix = 0.40f, delayMix = 0.48f, delayFeedback = 0.58f, delayDiv = 2, reverbMix = 0.62f, reverbSize = 0.85f),
+    ),
+    FxPreset(
+        "Tight Bass",
+        FxRackUiState(eqLowDb = 4.5f, eqMidDb = -1.5f, eqHighDb = -2.0f, drive = 0.14f, comp = 0.55f),
+    ),
+)
+
 data class TrackUiState(
     val index: Int,
     val name: String,
-    val subtitle: String,
     val accent: Color,
-    val isAudioLoopTrack: Boolean,
+    val isAudioLayer: Boolean,
     val gain: Float = 0.85f,
     val pan: Float = 0f,
     val muted: Boolean = false,
     val solo: Boolean = false,
     val monitor: Boolean = false,
     val peak: Float = 0f,
+    val layerState: LayerState = LayerState.EMPTY,
+    val recordedBars: Int = 0,
+    val peaks: List<Float> = emptyList(),
     val fx: FxRackUiState = FxRackUiState(),
-    val clips: List<ClipSlotUi> = List(4) { ClipSlotUi(it) },
 )
 
 data class DrumUiState(
     val enabled: Boolean = false,
-    // 4 scenes x 6 pads x 16 steps
-    val patterns: List<List<List<Boolean>>> = defaultDrumPatterns(),
+    val patterns: List<List<Boolean>> = defaultDrumPattern(), // 6 pads x 16 steps
     val customSampleNames: List<String?> = List(6) { null },
     val selectedPad: Int = 0,
 )
 
 data class SynthUiState(
     val enabled: Boolean = false,
-    val waveMix: Float = 0.35f,      // param 0
-    val cutoff: Float = 0.72f,       // param 1
-    val decay: Float = 0.45f,        // param 2
-    val drive: Float = 0.15f,        // param 3
+    val waveMix: Float = 0.35f,
+    val cutoff: Float = 0.72f,
+    val decay: Float = 0.45f,
+    val drive: Float = 0.15f,
     val scale: SynthScale = SynthScale.MINOR,
-    val rootMidi: Int = 48,          // C3
+    val rootMidi: Int = 48,
     val recordToSeq: Boolean = false,
-    // 4 scenes x 16 steps (-1 = rest, 24..108 = MIDI note)
-    val seqNotes: List<List<Int>> = List(4) { List(16) { -1 } },
+    val seqNotes: List<Int> = List(16) { -1 },
 )
 
-data class SongBlockUi(
+data class ArrangeClipUi(
     val id: Long,
-    val scene: Int, // 0..3 (A..D)
-    val bars: Int,  // 1, 2, 4, 8
+    val trackIdx: Int,        // 0..5 audio layers, 6=Drums, 7=Synth
+    val startBar: Int,        // 0-indexed bar on song grid
+    val trimStartBars: Int,   // non-destructive offset inside original recording
+    val lengthBars: Int,      // non-destructive duration in bars
+    val gain: Float = 1f,
 )
 
 data class ProjectSummary(
@@ -130,10 +197,14 @@ data class ProjectSummary(
 )
 
 data class StudioUiState(
-    val currentTab: StudioTab = StudioTab.TRACKS,
+    val mode: StudioMode = StudioMode.JAM,
+    val activeOverlay: JamOverlay = JamOverlay.NONE,
     val playInstrument: PlayInstrument = PlayInstrument.DRUMS,
+    val selectedLayerCount: Int = 1,  // Starts clean with 1 guitar loop layer + "+ ADD LAYER"
+    val activeLayerIndex: Int = 0,    // Armed layer for bottom ◉ RECORD
     val selectedFxTrack: Int = 0,
-    val activeScene: Int = 0,
+    val overdubMode: Boolean = false, // Replace vs Overdub when re-recording an occupied layer
+    // Engine & Transport
     val engineRunning: Boolean = false,
     val playing: Boolean = false,
     val isCountIn: Boolean = false,
@@ -142,65 +213,73 @@ data class StudioUiState(
     val beat: Int = 0,
     val step16: Int = 0,
     val loopProgress: Float = 0f,
-    val bpm: Float = 115f,
-    val loopBars: Int = 4,
+    val bpm: Float = 120f,
+    val loopBars: Int = 8,            // Default 8-bar guitar loop
+    val freeLength: Boolean = false,
+    val timeSig: TimeSignatureOption = TimeSignatureOption.FOUR_FOUR,
+    val countInBars: Int = 2,         // Default 2-bar count-in for guitarists
     val metronomeEnabled: Boolean = true,
+    val metronomeVolume: Float = 0.65f,
+    val clickStyle: ClickStyleOption = ClickStyleOption.CLASSIC,
+    val accentBeat1: Boolean = true,
+    val swing: Float = 0f,
     val latencyCompMs: Float = 20f,
-    val inputGain: Float = 2.0f,
-    val masterGain: Float = 0.9f,
+    val inputGain: Float = 2.2f,
     val sampleRate: Int = 48000,
     val framesPerBurst: Int = 96,
     val estimatedLatencyMs: Float = 0f,
     val inputPeak: Float = 0f,
     val masterPeakL: Float = 0f,
     val masterPeakR: Float = 0f,
+    val canUndo: Boolean = false,
+    val recordingLayer: Int = -1,
     val speakerGuardActive: Boolean = true,
     val selectedInputId: Int = 0,
     val selectedOutputId: Int = 0,
     val inputChannelMode: InputChannelMode = InputChannelMode.MONO_LEFT,
     val inputDevices: List<AudioDeviceOption> = emptyList(),
     val outputDevices: List<AudioDeviceOption> = emptyList(),
+    // Tracks & Instruments
     val tracks: List<TrackUiState> = defaultTracks(),
     val drums: DrumUiState = DrumUiState(),
     val synth: SynthUiState = SynthUiState(),
-    val songMode: Boolean = false,
-    val currentSongBlock: Int = 0,
-    val songProgress: Float = 0f,
-    val linearState: ClipState = ClipState.EMPTY,
-    val linearPeaks: List<Float> = emptyList(),
-    val songBlocks: List<SongBlockUi> = listOf(
-        SongBlockUi(1L, scene = 0, bars = 4),
-        SongBlockUi(2L, scene = 1, bars = 4),
-    ),
-    val projectName: String = "Untitled Session",
+    val customPresets: List<FxPreset> = emptyList(),
+    // Non-Destructive ARRANGE Timeline
+    val arrangeMode: Boolean = false,
+    val arrangeBar: Int = 0,
+    val arrangeProgress: Float = 0f,
+    val arrangeTotalBars: Int = 32,
+    val arrangeClips: List<ArrangeClipUi> = emptyList(),
+    val selectedClipId: Long? = null,
+    // Projects & OTA
+    val projectName: String = "Guitar Jam 01",
     val savedProjects: List<ProjectSummary> = emptyList(),
-    val statusMessage: String = "Tap ● on any track to record (4-beat count-in)",
+    val statusMessage: String = "Pick a tempo & tap ◉ RECORD (2-bar count-in → 8-bar auto-loop)",
     val otaServerHost: String = "192.168.1.137:8081",
     val otaStatus: String = "Idle",
     val otaBusy: Boolean = false,
 )
 
 val DRUM_PAD_NAMES = listOf("KICK", "SNARE", "CH", "OH", "CLAP", "PERC")
-val SCENE_NAMES = listOf("A", "B", "C", "D")
 
-fun defaultDrumPatterns(): List<List<List<Boolean>>> {
-    val scenes = MutableList(4) { MutableList(6) { MutableList(16) { false } } }
-    // Starter musical groove on Scene A matching DrumEngine C++ constructor
-    listOf(0, 6, 8, 10).forEach { scenes[0][0][it] = true }
-    listOf(4, 12).forEach { scenes[0][1][it] = true }
-    for (s in 0 until 16 step 2) scenes[0][2][s] = true
-    scenes[0][3][14] = true
-    return scenes.map { sc -> sc.map { it.toList() } }
+fun defaultDrumPattern(): List<List<Boolean>> {
+    val pads = MutableList(6) { MutableList(16) { false } }
+    listOf(0, 6, 8, 10).forEach { pads[0][it] = true }
+    listOf(4, 12).forEach { pads[1][it] = true }
+    for (s in 0 until 16 step 2) pads[2][s] = true
+    pads[3][14] = true
+    return pads.map { it.toList() }
 }
 
 fun defaultTracks(): List<TrackUiState> = listOf(
-    TrackUiState(0, "TRACK 1", "Audio / Guitar", Color(0xFFFF5A5F), isAudioLoopTrack = true),
-    TrackUiState(1, "TRACK 2", "Audio / Vocal", Color(0xFFFFB020), isAudioLoopTrack = true),
-    TrackUiState(2, "TRACK 3", "Audio / Bass", Color(0xFF1EE3A8), isAudioLoopTrack = true),
-    TrackUiState(3, "TRACK 4", "Audio / Layer", Color(0xFF28C8FF), isAudioLoopTrack = true),
-    TrackUiState(4, "DRUMS", "808 / Sampler", Color(0xFFFF6B9D), isAudioLoopTrack = false),
-    TrackUiState(5, "SYNTH", "4-Voice Poly", Color(0xFFA86BFF), isAudioLoopTrack = false),
-    TrackUiState(6, "OVERDUB", "Linear Song", Color(0xFFA8E838), isAudioLoopTrack = false),
+    TrackUiState(0, "GUITAR LOOP 1", Color(0xFFFF5A5F), isAudioLayer = true),
+    TrackUiState(1, "GUITAR LOOP 2", Color(0xFFFFB020), isAudioLayer = true),
+    TrackUiState(2, "BASS / LAYER 3", Color(0xFF1EE3A8), isAudioLayer = true),
+    TrackUiState(3, "VOCAL / LAYER 4", Color(0xFF28C8FF), isAudioLayer = true),
+    TrackUiState(4, "LAYER 5", Color(0xFF6B8CFF), isAudioLayer = true),
+    TrackUiState(5, "LAYER 6", Color(0xFFA8E838), isAudioLayer = true),
+    TrackUiState(6, "DRUMS", Color(0xFFFF6B9D), isAudioLayer = false),
+    TrackUiState(7, "SYNTH", Color(0xFFA86BFF), isAudioLayer = false),
 )
 
 fun midiToNoteName(midi: Int): String {

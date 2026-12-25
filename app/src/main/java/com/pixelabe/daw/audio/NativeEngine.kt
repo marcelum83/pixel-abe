@@ -9,9 +9,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.pixelabe.daw.model.ArrangeClipUi
 import com.pixelabe.daw.model.AudioDeviceOption
 import com.pixelabe.daw.model.InputChannelMode
-import com.pixelabe.daw.model.SongBlockUi
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,7 +37,13 @@ class NativeEngine {
     external fun nativeStopTransport()
     external fun nativeSetBpm(bpm: Float)
     external fun nativeSetLoopBars(bars: Int)
+    external fun nativeSetTimeSignature(beatsPerBar: Int)
+    external fun nativeSetCountInBars(bars: Int)
     external fun nativeSetMetronome(enabled: Boolean)
+    external fun nativeSetMetronomeVolume(vol: Float)
+    external fun nativeSetClickStyle(style: Int)
+    external fun nativeSetAccentFirstBeat(accent: Boolean)
+    external fun nativeSetSwing(swing: Float)
     external fun nativeSetLatencyCompMs(ms: Float)
     external fun nativeSetMasterGain(gain: Float)
     external fun nativeSetInputGain(gain: Float)
@@ -49,49 +55,57 @@ class NativeEngine {
     external fun nativeSetTrackMonitor(track: Int, monitor: Boolean)
     external fun nativeSetTrackFx(track: Int, paramId: Int, value: Float)
 
-    external fun nativeSetActiveScene(scene: Int)
-    external fun nativeTapClip(track: Int, scene: Int)
-    external fun nativeClearClip(track: Int, scene: Int)
-    external fun nativeLaunchScene(scene: Int)
+    // JAM Layers (0..5)
+    external fun nativeRecordLayer(layer: Int, overdub: Boolean)
+    external fun nativeToggleLayerPlay(layer: Int)
+    external fun nativeClearLayer(layer: Int)
+    external fun nativeUndoLastRecording(): Boolean
 
-    // Drums (Track 4)
+    // Drums (Track 6)
     external fun nativeSetDrumEnabled(enabled: Boolean)
-    external fun nativeSetDrumStep(scene: Int, pad: Int, step: Int, on: Boolean)
+    external fun nativeSetDrumStep(pad: Int, step: Int, on: Boolean)
     external fun nativeTriggerDrumPad(pad: Int, velocity: Float)
-    external fun nativeClearDrumScene(scene: Int)
+    external fun nativeClearDrums()
     external fun nativeLoadDrumPadWav(pad: Int, path: String): Boolean
     external fun nativeClearDrumPadSample(pad: Int)
 
-    // Poly Synth (Track 5)
+    // Poly Synth (Track 7)
     external fun nativeSetSynthEnabled(enabled: Boolean)
     external fun nativeSetSynthParam(paramId: Int, value: Float)
-    external fun nativeSetSynthSeqStep(scene: Int, step: Int, midiNote: Int)
-    external fun nativeClearSynthScene(scene: Int)
+    external fun nativeSetSynthSeqStep(step: Int, midiNote: Int)
+    external fun nativeClearSynth()
     external fun nativeSynthNoteOn(midiNote: Int, velocity: Float)
     external fun nativeSynthNoteOff(midiNote: Int)
 
-    // Song Arrangement & Linear Overdub (Track 6)
-    external fun nativeSetSongBlocks(scenes: IntArray, bars: IntArray)
-    external fun nativeStartSong(recordLinear: Boolean)
-    external fun nativeClearLinear()
+    // Non-Destructive ARRANGE Timeline
+    external fun nativeSetArrangeClips(
+        tracks: IntArray,
+        starts: IntArray,
+        trims: IntArray,
+        lengths: IntArray,
+        gains: FloatArray,
+        totalBars: Int,
+    )
+    external fun nativeStartArrange(startBar: Int)
+    external fun nativeExitArrange()
 
     // Telemetry & Waveforms
     external fun nativePollTelemetry(): FloatArray
-    external fun nativeGetClipPeaks(track: Int, scene: Int): FloatArray
-    external fun nativeGetLinearPeaks(): FloatArray
+    external fun nativeGetLayerPeaks(layer: Int): FloatArray
 
-    // WAV Persistence & Offline Rendering
-    external fun nativeSaveClipWav(track: Int, scene: Int, path: String): Boolean
-    external fun nativeLoadClipWav(track: Int, scene: Int, path: String): Boolean
-    external fun nativeSaveLinearWav(path: String): Boolean
-    external fun nativeLoadLinearWav(path: String): Boolean
-    external fun nativeExportMixdown(path: String, useSong: Boolean, fallbackBars: Int): Boolean
-    external fun nativeExportStem(trackIdx: Int, path: String, useSong: Boolean, fallbackBars: Int): Boolean
+    // WAV Persistence & Offline Export
+    external fun nativeSaveLayerWav(layer: Int, path: String): Boolean
+    external fun nativeLoadLayerWav(layer: Int, path: String, barsHint: Int): Boolean
+    external fun nativeExportMixdown(path: String, useArrange: Boolean, fallbackBars: Int): Boolean
+    external fun nativeExportStem(trackIdx: Int, path: String, useArrange: Boolean, fallbackBars: Int): Boolean
 
-    fun pushSongBlocks(blocks: List<SongBlockUi>) {
-        val scenes = IntArray(blocks.size) { blocks[it].scene }
-        val bars = IntArray(blocks.size) { blocks[it].bars }
-        nativeSetSongBlocks(scenes, bars)
+    fun pushArrangeClips(clips: List<ArrangeClipUi>, totalBars: Int) {
+        val tr = IntArray(clips.size) { clips[it].trackIdx }
+        val st = IntArray(clips.size) { clips[it].startBar }
+        val tm = IntArray(clips.size) { clips[it].trimStartBars }
+        val ln = IntArray(clips.size) { clips[it].lengthBars }
+        val gn = FloatArray(clips.size) { clips[it].gain }
+        nativeSetArrangeClips(tr, st, tm, ln, gn, totalBars)
     }
 
     fun importDrumPadWavFromUri(context: Context, pad: Int, uri: Uri): Result<String> {
@@ -184,7 +198,7 @@ class NativeEngine {
 
     fun exportMixdownToMusic(
         context: Context,
-        useSong: Boolean,
+        useArrange: Boolean,
         fallbackBars: Int,
         projectPrefix: String = "PixelABE",
     ): Result<String> {
@@ -192,9 +206,9 @@ class NativeEngine {
         val safePrefix = projectPrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "PixelABE" }
         val filename = "${safePrefix}_Mix_${stamp}.wav"
         val tmpFile = File(context.cacheDir, filename)
-        val ok = nativeExportMixdown(tmpFile.absolutePath, useSong, fallbackBars)
+        val ok = nativeExportMixdown(tmpFile.absolutePath, useArrange, fallbackBars)
         if (!ok || !tmpFile.exists()) {
-            return Result.failure(IllegalStateException("Mixdown failed (add audio, drums, or synth first)"))
+            return Result.failure(IllegalStateException("Mixdown failed (record at least one layer first)"))
         }
         return copyWavToMusic(context, tmpFile, filename, "${Environment.DIRECTORY_MUSIC}/PixelABE")
     }
@@ -202,7 +216,7 @@ class NativeEngine {
     fun exportStemsToMusic(
         context: Context,
         trackNames: List<String>,
-        useSong: Boolean,
+        useArrange: Boolean,
         fallbackBars: Int,
         projectPrefix: String = "PixelABE",
     ): Result<String> {
@@ -214,7 +228,7 @@ class NativeEngine {
             val safeTrk = trackNames[i].replace(Regex("[^A-Za-z0-9_-]"), "_")
             val fname = "${i + 1}_${safeTrk}.wav"
             val tmp = File(context.cacheDir, fname)
-            if (nativeExportStem(i, tmp.absolutePath, useSong, fallbackBars) && tmp.exists()) {
+            if (nativeExportStem(i, tmp.absolutePath, useArrange, fallbackBars) && tmp.exists()) {
                 val res = copyWavToMusic(context, tmp, fname, folderRel)
                 if (res.isSuccess) exported++
             }

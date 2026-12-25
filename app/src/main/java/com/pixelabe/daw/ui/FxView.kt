@@ -18,14 +18,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pixelabe.daw.model.AmpSimMode
+import com.pixelabe.daw.model.BUILTIN_FX_PRESETS
+import com.pixelabe.daw.model.FxPreset
 import com.pixelabe.daw.model.StudioUiState
 import com.pixelabe.daw.ui.theme.StudioColors
 import kotlin.math.roundToInt
@@ -40,11 +48,15 @@ fun FxView(
     onTrackSolo: (Int) -> Unit,
     onTrackMonitor: (Int) -> Unit,
     onFxParam: (Int, Int, Float) -> Unit,
+    onApplyPreset: (Int, FxPreset) -> Unit,
+    onSaveCustomPreset: (String, Int) -> Unit,
     onResetFx: (Int) -> Unit,
 ) {
     val trackIdx = state.selectedFxTrack.coerceIn(0, state.tracks.lastIndex)
     val track = state.tracks[trackIdx]
     val fx = track.fx
+    var showSavePreset by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("My Guitar Tone") }
 
     Column(
         modifier = Modifier
@@ -52,7 +64,7 @@ fun FxView(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Horizontal Track Selector Pills
+        // Horizontal Track Selector
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -65,15 +77,11 @@ fun FxView(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (selected) tr.accent else StudioColors.Charcoal)
-                        .border(
-                            1.dp,
-                            if (selected) tr.accent else StudioColors.PanelBorder,
-                            RoundedCornerShape(10.dp),
-                        )
+                        .border(1.dp, if (selected) tr.accent else StudioColors.PanelBorder, RoundedCornerShape(10.dp))
                         .clickable { onSelectTrack(tr.index) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
                         text = tr.name,
@@ -93,61 +101,236 @@ fun FxView(
             }
         }
 
-        // Channel Strip Card (M / S / MON / GAIN / PAN / RESET FX)
-        StudioCard(borderColor = track.accent.copy(alpha = 0.55f), contentPadding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Guitar & Studio FX Presets Card (Instant live audition while looping!)
+        StudioCard(borderColor = StudioColors.AccentCyan.copy(alpha = 0.55f), contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${track.name} · CHANNEL",
-                        color = track.accent,
-                        fontSize = 12.sp,
+                        text = "GUITAR & STUDIO FX PRESETS",
+                        color = StudioColors.AccentCyan,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 0.8.sp,
                     )
-                    StudioPill("RESET FX", false, StudioColors.AccentRed, { onResetFx(trackIdx) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioPill("+ SAVE", showSavePreset, StudioColors.AccentMint, { showSavePreset = !showSavePreset })
+                        StudioPill("RESET", false, StudioColors.AccentRed, { onResetFx(trackIdx) })
+                    }
                 }
 
+                if (showSavePreset) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = presetName,
+                            onValueChange = { presetName = it },
+                            singleLine = true,
+                            label = { Text("Preset Name", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        StudioPill("SAVE", true, StudioColors.AccentMint, {
+                            onSaveCustomPreset(presetName, trackIdx)
+                            showSavePreset = false
+                        })
+                    }
+                }
+
+                val allPresets = BUILTIN_FX_PRESETS + state.customPresets
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    allPresets.forEach { preset ->
+                        StudioPill(
+                            text = if (preset.isCustom) "★ ${preset.name}" else preset.name,
+                            selected = false,
+                            accent = if (preset.isCustom) StudioColors.AccentAmber else StudioColors.AccentCyan,
+                            onClick = { onApplyPreset(trackIdx, preset) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Amp Simulation + Overdrive / Distortion Card
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "AMP SIMULATION & DRIVE",
+                    color = StudioColors.AccentRed,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StudioPill(
-                        text = "MUTE",
-                        selected = track.muted,
-                        accent = StudioColors.AccentAmber,
-                        onClick = { onTrackMute(trackIdx) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioPill(
-                        text = "SOLO",
-                        selected = track.solo,
-                        accent = StudioColors.AccentViolet,
-                        onClick = { onTrackSolo(trackIdx) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (track.isAudioLoopTrack) {
+                    AmpSimMode.entries.forEach { amp ->
                         StudioPill(
-                            text = if (state.speakerGuardActive) "MON 🔒" else "MON",
-                            selected = track.monitor && !state.speakerGuardActive,
-                            accent = StudioColors.AccentMint,
-                            onClick = { onTrackMonitor(trackIdx) },
+                            text = amp.label,
+                            selected = fx.ampMode == amp.code,
+                            accent = StudioColors.AccentRed,
+                            onClick = { onFxParam(trackIdx, 5, amp.code.toFloat()) },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
-
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StudioSliderRow(
-                        label = "LEVEL",
-                        valueText = "${(track.gain * 100).roundToInt()}%",
-                        value = track.gain,
-                        range = 0f..1.4f,
-                        accent = track.accent,
-                        onValueChange = { onTrackGain(trackIdx, it) },
+                        label = "OVERDRIVE / DIST",
+                        valueText = "${(fx.drive * 100).roundToInt()}%",
+                        value = fx.drive,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentRed,
+                        onValueChange = { onFxParam(trackIdx, 6, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioSliderRow(
+                        label = "COMPRESSOR",
+                        valueText = "${(fx.comp * 100).roundToInt()}%",
+                        value = fx.comp,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentMint,
+                        onValueChange = { onFxParam(trackIdx, 7, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Modulation: Stereo Chorus & 4-Stage Phaser
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "MODULATION · CHORUS & PHASER",
+                    color = StudioColors.AccentAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioSliderRow(
+                        label = "STEREO CHORUS",
+                        valueText = "${(fx.chorusMix * 100).roundToInt()}%",
+                        value = fx.chorusMix,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentAmber,
+                        onValueChange = { onFxParam(trackIdx, 8, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioSliderRow(
+                        label = "4-STAGE PHASER",
+                        valueText = "${(fx.phaserMix * 100).roundToInt()}%",
+                        value = fx.phaserMix,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentAmber,
+                        onValueChange = { onFxParam(trackIdx, 9, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Tempo-Synced Stereo Delay & Space Reverb
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "DELAY & REVERB",
+                        color = StudioColors.AccentViolet,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("1/8", "3/16", "1/4", "1/2").forEachIndexed { idx, label ->
+                            StudioPill(
+                                text = label,
+                                selected = fx.delayDiv == idx,
+                                accent = StudioColors.AccentMint,
+                                onClick = { onFxParam(trackIdx, 12, idx.toFloat()) },
+                            )
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioSliderRow(
+                        label = "DELAY MIX",
+                        valueText = "${(fx.delayMix * 100).roundToInt()}%",
+                        value = fx.delayMix,
+                        range = 0f..0.85f,
+                        accent = StudioColors.AccentMint,
+                        onValueChange = { onFxParam(trackIdx, 10, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioSliderRow(
+                        label = "FEEDBACK",
+                        valueText = "${(fx.delayFeedback * 100).roundToInt()}%",
+                        value = fx.delayFeedback,
+                        range = 0f..0.82f,
+                        accent = StudioColors.AccentMint,
+                        onValueChange = { onFxParam(trackIdx, 11, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioSliderRow(
+                        label = "REVERB MIX",
+                        valueText = "${(fx.reverbMix * 100).roundToInt()}%",
+                        value = fx.reverbMix,
+                        range = 0f..0.85f,
+                        accent = StudioColors.AccentViolet,
+                        onValueChange = { onFxParam(trackIdx, 13, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioSliderRow(
+                        label = "ROOM SIZE",
+                        valueText = "${(fx.reverbSize * 100).roundToInt()}%",
+                        value = fx.reverbSize,
+                        range = 0.1f..0.92f,
+                        accent = StudioColors.AccentViolet,
+                        onValueChange = { onFxParam(trackIdx, 14, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // 3-Band EQ + Filter + Channel Pan/Monitor
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "3-BAND EQ · FILTER · CHANNEL",
+                    color = StudioColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                )
+                StudioSliderRow("LOW", "%+.1f dB".format(fx.eqLowDb), fx.eqLowDb, -12f..12f, StudioColors.AccentCyan, { onFxParam(trackIdx, 0, it) })
+                StudioSliderRow("MID", "%+.1f dB".format(fx.eqMidDb), fx.eqMidDb, -12f..12f, StudioColors.AccentCyan, { onFxParam(trackIdx, 1, it) })
+                StudioSliderRow("HIGH", "%+.1f dB".format(fx.eqHighDb), fx.eqHighDb, -12f..12f, StudioColors.AccentCyan, { onFxParam(trackIdx, 2, it) })
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioSliderRow(
+                        label = "LP FILTER",
+                        valueText = "${(fx.filterCutoff * 100).roundToInt()}%",
+                        value = fx.filterCutoff,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentCyan,
+                        onValueChange = { onFxParam(trackIdx, 3, it) },
                         modifier = Modifier.weight(1f),
                     )
                     val panText = when {
@@ -165,177 +348,18 @@ fun FxView(
                         modifier = Modifier.weight(1f),
                     )
                 }
-            }
-        }
-
-        // 3-Band EQ Card
-        StudioCard(contentPadding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "3-BAND EQUALIZER",
-                    color = StudioColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
-                )
-                StudioSliderRow(
-                    label = "LOW (140 Hz)",
-                    valueText = "%+.1f dB".format(fx.eqLowDb),
-                    value = fx.eqLowDb,
-                    range = -12f..12f,
-                    accent = StudioColors.AccentCyan,
-                    onValueChange = { onFxParam(trackIdx, 0, it) },
-                )
-                StudioSliderRow(
-                    label = "MID (1.1 kHz)",
-                    valueText = "%+.1f dB".format(fx.eqMidDb),
-                    value = fx.eqMidDb,
-                    range = -12f..12f,
-                    accent = StudioColors.AccentCyan,
-                    onValueChange = { onFxParam(trackIdx, 1, it) },
-                )
-                StudioSliderRow(
-                    label = "HIGH (5.5 kHz)",
-                    valueText = "%+.1f dB".format(fx.eqHighDb),
-                    value = fx.eqHighDb,
-                    range = -12f..12f,
-                    accent = StudioColors.AccentCyan,
-                    onValueChange = { onFxParam(trackIdx, 2, it) },
-                )
-            }
-        }
-
-        // Filter + Saturation + Compressor Card
-        StudioCard(contentPadding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "FILTER · DRIVE · COMP",
-                    color = StudioColors.AccentAmber,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioSliderRow(
-                        label = "LP FILTER",
-                        valueText = "${(fx.filterCutoff * 100).roundToInt()}%",
-                        value = fx.filterCutoff,
-                        range = 0f..1f,
-                        accent = StudioColors.AccentAmber,
-                        onValueChange = { onFxParam(trackIdx, 3, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioSliderRow(
-                        label = "RESO",
-                        valueText = "${(fx.filterReso * 100).roundToInt()}%",
-                        value = fx.filterReso,
-                        range = 0f..0.82f,
-                        accent = StudioColors.AccentAmber,
-                        onValueChange = { onFxParam(trackIdx, 4, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioSliderRow(
-                        label = "TUBE DRIVE",
-                        valueText = "${(fx.drive * 100).roundToInt()}%",
-                        value = fx.drive,
-                        range = 0f..1f,
-                        accent = StudioColors.AccentRed,
-                        onValueChange = { onFxParam(trackIdx, 5, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioSliderRow(
-                        label = "COMPRESSOR",
-                        valueText = "${(fx.comp * 100).roundToInt()}%",
-                        value = fx.comp,
-                        range = 0f..1f,
-                        accent = StudioColors.AccentMint,
-                        onValueChange = { onFxParam(trackIdx, 6, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        // Tempo-Synced Ping-Pong Delay Card
-        StudioCard(contentPadding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "PING-PONG DELAY",
-                        color = StudioColors.AccentMint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("1/8", "3/16", "1/4", "1/2").forEachIndexed { idx, label ->
-                            StudioPill(
-                                text = label,
-                                selected = fx.delayDiv == idx,
-                                accent = StudioColors.AccentMint,
-                                onClick = { onFxParam(trackIdx, 9, idx.toFloat()) },
-                            )
-                        }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioPill("MUTE", track.muted, StudioColors.AccentAmber, { onTrackMute(trackIdx) }, Modifier.weight(1f))
+                    StudioPill("SOLO", track.solo, StudioColors.AccentViolet, { onTrackSolo(trackIdx) }, Modifier.weight(1f))
+                    if (track.isAudioLayer) {
+                        StudioPill(
+                            text = if (state.speakerGuardActive) "MON 🔒" else "MON",
+                            selected = track.monitor && !state.speakerGuardActive,
+                            accent = StudioColors.AccentMint,
+                            onClick = { onTrackMonitor(trackIdx) },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioSliderRow(
-                        label = "MIX",
-                        valueText = "${(fx.delayMix * 100).roundToInt()}%",
-                        value = fx.delayMix,
-                        range = 0f..0.85f,
-                        accent = StudioColors.AccentMint,
-                        onValueChange = { onFxParam(trackIdx, 7, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioSliderRow(
-                        label = "FEEDBACK",
-                        valueText = "${(fx.delayFeedback * 100).roundToInt()}%",
-                        value = fx.delayFeedback,
-                        range = 0f..0.82f,
-                        accent = StudioColors.AccentMint,
-                        onValueChange = { onFxParam(trackIdx, 8, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        // Stereo Space Reverb Card
-        StudioCard(contentPadding = 12.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "STEREO REVERB",
-                    color = StudioColors.AccentViolet,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioSliderRow(
-                        label = "MIX",
-                        valueText = "${(fx.reverbMix * 100).roundToInt()}%",
-                        value = fx.reverbMix,
-                        range = 0f..0.85f,
-                        accent = StudioColors.AccentViolet,
-                        onValueChange = { onFxParam(trackIdx, 10, it) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioSliderRow(
-                        label = "ROOM SIZE",
-                        valueText = "${(fx.reverbSize * 100).roundToInt()}%",
-                        value = fx.reverbSize,
-                        range = 0.1f..0.92f,
-                        accent = StudioColors.AccentViolet,
-                        onValueChange = { onFxParam(trackIdx, 11, it) },
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
         }

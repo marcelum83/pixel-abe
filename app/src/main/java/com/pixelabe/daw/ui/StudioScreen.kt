@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,27 +40,45 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pixelabe.daw.model.ClickStyleOption
+import com.pixelabe.daw.model.FxPreset
 import com.pixelabe.daw.model.InputChannelMode
+import com.pixelabe.daw.model.JamOverlay
 import com.pixelabe.daw.model.PlayInstrument
-import com.pixelabe.daw.model.StudioTab
+import com.pixelabe.daw.model.StudioMode
 import com.pixelabe.daw.model.StudioUiState
 import com.pixelabe.daw.model.SynthScale
+import com.pixelabe.daw.model.TimeSignatureOption
 import com.pixelabe.daw.ui.theme.StudioColors
+import kotlin.math.roundToInt
 
 @Composable
 fun StudioScreen(
     state: StudioUiState,
-    onSelectTab: (StudioTab) -> Unit,
-    onSelectScene: (Int) -> Unit,
+    onSelectMode: (StudioMode) -> Unit,
+    onSetOverlay: (JamOverlay) -> Unit,
+    // JAM actions
+    onSelectLoopBars: (Int) -> Unit,
+    onToggleOverdubMode: () -> Unit,
+    onUndoRecording: () -> Unit,
+    onSelectActiveLayer: (Int) -> Unit,
+    onToggleLayerPlay: (Int) -> Unit,
+    onClearLayer: (Int) -> Unit,
+    onAddLayer: () -> Unit,
+    onHeroRecord: () -> Unit,
     onTogglePlay: () -> Unit,
     onStopAll: () -> Unit,
+    // Groove Metronome Instrument
     onBpmDelta: (Float) -> Unit,
     onTapTempo: () -> Unit,
-    onCycleLoopBars: () -> Unit,
+    onSelectTimeSig: (TimeSignatureOption) -> Unit,
+    onSelectCountInBars: (Int) -> Unit,
     onToggleMetronome: () -> Unit,
-    // Tracks & FX
-    onTapClip: (Int, Int) -> Unit,
-    onClearClip: (Int, Int) -> Unit,
+    onMetronomeVolume: (Float) -> Unit,
+    onSelectClickStyle: (ClickStyleOption) -> Unit,
+    onToggleAccentBeat1: () -> Unit,
+    onSwingChange: (Float) -> Unit,
+    // Track Mix & Guitar FX
     onTrackGain: (Int, Float) -> Unit,
     onTrackPan: (Int, Float) -> Unit,
     onTrackMute: (Int) -> Unit,
@@ -66,14 +86,16 @@ fun StudioScreen(
     onTrackMonitor: (Int) -> Unit,
     onSelectFxTrack: (Int) -> Unit,
     onFxParam: (Int, Int, Float) -> Unit,
+    onApplyPreset: (Int, FxPreset) -> Unit,
+    onSaveCustomPreset: (String, Int) -> Unit,
     onResetFx: (Int) -> Unit,
-    // Play (Drums & Synth)
+    // Drums & Poly Synth
     onSelectInstrument: (PlayInstrument) -> Unit,
     onToggleDrums: () -> Unit,
     onTriggerDrumPad: (Int) -> Unit,
     onSelectDrumPad: (Int) -> Unit,
-    onToggleDrumStep: (Int, Int, Int) -> Unit,
-    onClearDrumScene: (Int) -> Unit,
+    onToggleDrumStep: (Int, Int) -> Unit,
+    onClearDrums: () -> Unit,
     onImportDrumWav: (Int) -> Unit,
     onClearDrumSample: (Int) -> Unit,
     onToggleSynth: () -> Unit,
@@ -83,15 +105,22 @@ fun StudioScreen(
     onToggleSynthRecSeq: () -> Unit,
     onSynthNoteOn: (Int) -> Unit,
     onSynthNoteOff: (Int) -> Unit,
-    onClearSynthStep: (Int, Int) -> Unit,
-    onClearSynthScene: (Int) -> Unit,
-    // Song, Projects, Export
-    onAddSongBlock: (Int) -> Unit,
-    onCycleBlockBars: (Long) -> Unit,
-    onRemoveBlock: (Long) -> Unit,
-    onPlaySong: () -> Unit,
-    onRecordLinearOverdub: () -> Unit,
-    onClearLinear: () -> Unit,
+    onClearSynthStep: (Int) -> Unit,
+    onClearSynth: () -> Unit,
+    // Non-Destructive ARRANGE
+    onSyncFromJam: () -> Unit,
+    onSetArrangeTotalBars: (Int) -> Unit,
+    onSelectClip: (Long?) -> Unit,
+    onAddClipAt: (Int, Int) -> Unit,
+    onMoveClip: (Long, Int) -> Unit,
+    onSplitClip: (Long) -> Unit,
+    onDuplicateClip: (Long) -> Unit,
+    onResizeClip: (Long, Int) -> Unit,
+    onTrimClipStart: (Long) -> Unit,
+    onDeleteClip: (Long) -> Unit,
+    onPlayArrange: () -> Unit,
+    onStopArrange: () -> Unit,
+    // Projects & Export
     onProjectNameChange: (String) -> Unit,
     onSaveProject: () -> Unit,
     onLoadProject: (String) -> Unit,
@@ -109,7 +138,6 @@ fun StudioScreen(
     onCheckOtaUpdate: () -> Unit,
 ) {
     var showAudioDialog by remember { mutableStateOf(false) }
-    var showTempoDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -120,100 +148,237 @@ fun StudioScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Clean Single-Row Hardware Top Bar
-        CleanTopBar(
-            state = state,
-            onTogglePlay = onTogglePlay,
-            onStopAll = onStopAll,
-            onOpenTempo = { showTempoDialog = true },
-            onOpenAudioSetup = {
-                onRefreshDevices()
-                showAudioDialog = true
-            },
-        )
+        // 1. Clean Top Header: PIXEL ABE | JAM / ARRANGE | 120 · 4/4 | I/O
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(StudioColors.Charcoal)
+                .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Mode Switcher: JAM | ARRANGE
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.Obsidian)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                StudioMode.entries.forEach { m ->
+                    val sel = state.mode == m && state.activeOverlay == JamOverlay.NONE
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) StudioColors.AccentCyan else Color.Transparent)
+                            .clickable {
+                                onSetOverlay(JamOverlay.NONE)
+                                onSelectMode(m)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = m.label,
+                            color = if (sel) StudioColors.Obsidian else StudioColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
+                }
+            }
 
-        // 2. Focused Workspace Content (One Clean View At A Time)
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (state.currentTab) {
-                StudioTab.TRACKS -> TracksView(
-                    state = state,
-                    onSelectScene = onSelectScene,
-                    onTapClip = onTapClip,
-                    onClearClip = onClearClip,
-                    onTrackGain = onTrackGain,
-                    onTrackMute = onTrackMute,
-                    onTrackSolo = onTrackSolo,
-                    onTrackMonitor = onTrackMonitor,
-                    onOpenTrackFx = { trIdx ->
-                        onSelectFxTrack(trIdx)
-                        onSelectTab(StudioTab.FX)
-                    },
-                    onToggleDrums = onToggleDrums,
-                    onToggleSynth = onToggleSynth,
-                    onOpenInstrument = { inst ->
-                        onSelectInstrument(inst)
-                        onSelectTab(StudioTab.PLAY)
-                    },
-                )
+            // Right: BPM · TimeSig Pill (opens Groove Metronome) + I/O Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (state.activeOverlay == JamOverlay.GROOVE) StudioColors.AccentAmber else StudioColors.Panel)
+                        .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .clickable {
+                            onSetOverlay(if (state.activeOverlay == JamOverlay.GROOVE) JamOverlay.NONE else JamOverlay.GROOVE)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = "${state.bpm.toInt()} · ${state.timeSig.label}",
+                        color = if (state.activeOverlay == JamOverlay.GROOVE) StudioColors.Obsidian
+                        else if (state.metronomeEnabled) StudioColors.AccentAmber else StudioColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
 
-                StudioTab.PLAY -> PlayView(
-                    state = state,
-                    onSelectInstrument = onSelectInstrument,
-                    onSelectScene = onSelectScene,
-                    onToggleDrums = onToggleDrums,
-                    onTriggerDrumPad = onTriggerDrumPad,
-                    onSelectDrumPad = onSelectDrumPad,
-                    onToggleDrumStep = onToggleDrumStep,
-                    onClearDrumScene = onClearDrumScene,
-                    onImportDrumWav = onImportDrumWav,
-                    onClearDrumSample = onClearDrumSample,
-                    onToggleSynth = onToggleSynth,
-                    onSynthParam = onSynthParam,
-                    onSynthScale = onSynthScale,
-                    onSynthOctaveDelta = onSynthOctaveDelta,
-                    onToggleSynthRecSeq = onToggleSynthRecSeq,
-                    onSynthNoteOn = onSynthNoteOn,
-                    onSynthNoteOff = onSynthNoteOff,
-                    onClearSynthStep = onClearSynthStep,
-                    onClearSynthScene = onClearSynthScene,
-                )
-
-                StudioTab.FX -> FxView(
-                    state = state,
-                    onSelectTrack = onSelectFxTrack,
-                    onTrackGain = onTrackGain,
-                    onTrackPan = onTrackPan,
-                    onTrackMute = onTrackMute,
-                    onTrackSolo = onTrackSolo,
-                    onTrackMonitor = onTrackMonitor,
-                    onFxParam = onFxParam,
-                    onResetFx = onResetFx,
-                )
-
-                StudioTab.SONG -> SongView(
-                    state = state,
-                    onAddSongBlock = onAddSongBlock,
-                    onCycleBlockBars = onCycleBlockBars,
-                    onRemoveBlock = onRemoveBlock,
-                    onPlaySong = onPlaySong,
-                    onRecordLinearOverdub = onRecordLinearOverdub,
-                    onClearLinear = onClearLinear,
-                    onLinearGain = { onTrackGain(6, it) },
-                    onOpenLinearFx = {
-                        onSelectFxTrack(6)
-                        onSelectTab(StudioTab.FX)
-                    },
-                    onProjectNameChange = onProjectNameChange,
-                    onSaveProject = onSaveProject,
-                    onLoadProject = onLoadProject,
-                    onDeleteProject = onDeleteProject,
-                    onExportMixdown = onExportMixdown,
-                    onExportStems = onExportStems,
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(StudioColors.Panel)
+                        .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .clickable {
+                            onRefreshDevices()
+                            showAudioDialog = true
+                        }
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    val dotColor = when {
+                        !state.engineRunning -> StudioColors.AccentRed
+                        state.inputPeak > 0.08f -> StudioColors.AccentMint
+                        else -> StudioColors.TextMuted
+                    }
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                    Text("I/O", color = StudioColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
-        // Subtle 1-line status hint
+        // 2. Main Focused Workspace (or Live Non-Interrupting Sheet Overlay)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (state.activeOverlay) {
+                JamOverlay.NONE -> {
+                    if (state.mode == StudioMode.JAM) {
+                        JamView(
+                            state = state,
+                            onSelectLoopBars = onSelectLoopBars,
+                            onToggleOverdubMode = onToggleOverdubMode,
+                            onUndoRecording = onUndoRecording,
+                            onSelectActiveLayer = onSelectActiveLayer,
+                            onToggleLayerPlay = onToggleLayerPlay,
+                            onClearLayer = onClearLayer,
+                            onAddLayer = onAddLayer,
+                            onTrackGain = onTrackGain,
+                            onTrackMute = onTrackMute,
+                            onTrackSolo = onTrackSolo,
+                            onTrackMonitor = onTrackMonitor,
+                            onOpenLayerFx = { idx ->
+                                onSelectFxTrack(idx)
+                                onSetOverlay(JamOverlay.FX)
+                            },
+                            onOpenOverlay = onSetOverlay,
+                            onHeroRecord = onHeroRecord,
+                            onTogglePlay = onTogglePlay,
+                            onStopAll = onStopAll,
+                        )
+                    } else {
+                        ArrangeView(
+                            state = state,
+                            onSyncFromJam = onSyncFromJam,
+                            onSetTotalBars = onSetArrangeTotalBars,
+                            onSelectClip = onSelectClip,
+                            onAddClipAt = onAddClipAt,
+                            onMoveClip = onMoveClip,
+                            onSplitClip = onSplitClip,
+                            onDuplicateClip = onDuplicateClip,
+                            onResizeClip = onResizeClip,
+                            onTrimClipStart = onTrimClipStart,
+                            onDeleteClip = onDeleteClip,
+                            onPlayArrange = onPlayArrange,
+                            onStopArrange = onStopArrange,
+                            onOpenTrackFx = { idx ->
+                                onSelectFxTrack(idx)
+                                onSetOverlay(JamOverlay.FX)
+                            },
+                            onExportMixdown = onExportMixdown,
+                            onExportStems = onExportStems,
+                        )
+                    }
+                }
+
+                JamOverlay.GROOVE -> OverlayFrame(
+                    title = "GROOVE METRONOME",
+                    backLabel = "← ${state.mode.label}",
+                    onBack = { onSetOverlay(JamOverlay.NONE) },
+                ) {
+                    GrooveMetronomePanel(
+                        state = state,
+                        onBpmDelta = onBpmDelta,
+                        onTapTempo = onTapTempo,
+                        onSelectTimeSig = onSelectTimeSig,
+                        onSelectCountInBars = onSelectCountInBars,
+                        onToggleMetronome = onToggleMetronome,
+                        onMetronomeVolume = onMetronomeVolume,
+                        onSelectClickStyle = onSelectClickStyle,
+                        onToggleAccentBeat1 = onToggleAccentBeat1,
+                        onSwingChange = onSwingChange,
+                    )
+                }
+
+                JamOverlay.DRUMS_SYNTH -> OverlayFrame(
+                    title = "808 DRUMS & POLY SYNTH",
+                    backLabel = "← ${state.mode.label}",
+                    onBack = { onSetOverlay(JamOverlay.NONE) },
+                ) {
+                    PlayView(
+                        state = state,
+                        onSelectInstrument = onSelectInstrument,
+                        onToggleDrums = onToggleDrums,
+                        onTriggerDrumPad = onTriggerDrumPad,
+                        onSelectDrumPad = onSelectDrumPad,
+                        onToggleDrumStep = onToggleDrumStep,
+                        onClearDrums = onClearDrums,
+                        onImportDrumWav = onImportDrumWav,
+                        onClearDrumSample = onClearDrumSample,
+                        onToggleSynth = onToggleSynth,
+                        onSynthParam = onSynthParam,
+                        onSynthScale = onSynthScale,
+                        onSynthOctaveDelta = onSynthOctaveDelta,
+                        onToggleSynthRecSeq = onToggleSynthRecSeq,
+                        onSynthNoteOn = onSynthNoteOn,
+                        onSynthNoteOff = onSynthNoteOff,
+                        onClearSynthStep = onClearSynthStep,
+                        onClearSynth = onClearSynth,
+                    )
+                }
+
+                JamOverlay.FX -> OverlayFrame(
+                    title = "GUITAR & STUDIO FX (LIVE)",
+                    backLabel = "← ${state.mode.label}",
+                    onBack = { onSetOverlay(JamOverlay.NONE) },
+                ) {
+                    FxView(
+                        state = state,
+                        onSelectTrack = onSelectFxTrack,
+                        onTrackGain = onTrackGain,
+                        onTrackPan = onTrackPan,
+                        onTrackMute = onTrackMute,
+                        onTrackSolo = onTrackSolo,
+                        onTrackMonitor = onTrackMonitor,
+                        onFxParam = onFxParam,
+                        onApplyPreset = onApplyPreset,
+                        onSaveCustomPreset = onSaveCustomPreset,
+                        onResetFx = onResetFx,
+                    )
+                }
+
+                JamOverlay.PROJECTS -> OverlayFrame(
+                    title = "SESSIONS & EXPORT",
+                    backLabel = "← ${state.mode.label}",
+                    onBack = { onSetOverlay(JamOverlay.NONE) },
+                ) {
+                    ProjectsPanel(
+                        state = state,
+                        onProjectNameChange = onProjectNameChange,
+                        onSaveProject = onSaveProject,
+                        onLoadProject = { slug ->
+                            onLoadProject(slug)
+                            onSetOverlay(JamOverlay.NONE)
+                        },
+                        onDeleteProject = onDeleteProject,
+                        onExportMixdown = onExportMixdown,
+                        onExportStems = onExportStems,
+                    )
+                }
+            }
+        }
+
+        // Subtle single-line status bar
         Text(
             text = state.statusMessage,
             color = StudioColors.TextMuted,
@@ -221,23 +386,6 @@ fun StudioScreen(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        // 3. Clean 4-Tab Pill Navigation Bar
-        CleanBottomNav(
-            current = state.currentTab,
-            onSelect = onSelectTab,
-        )
-    }
-
-    if (showTempoDialog) {
-        TempoDialog(
-            state = state,
-            onDismiss = { showTempoDialog = false },
-            onBpmDelta = onBpmDelta,
-            onTapTempo = onTapTempo,
-            onCycleLoopBars = onCycleLoopBars,
-            onToggleMetronome = onToggleMetronome,
         )
     }
 
@@ -257,205 +405,134 @@ fun StudioScreen(
 }
 
 @Composable
-private fun CleanTopBar(
-    state: StudioUiState,
-    onTogglePlay: () -> Unit,
-    onStopAll: () -> Unit,
-    onOpenTempo: () -> Unit,
-    onOpenAudioSetup: () -> Unit,
+private fun OverlayFrame(
+    title: String,
+    backLabel: String,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(StudioColors.Charcoal)
-            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Left: Play + Stop circular buttons
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(if (state.playing) StudioColors.AccentMint else StudioColors.Panel)
-                    .border(
-                        1.dp,
-                        if (state.playing) StudioColors.AccentMint else StudioColors.PanelBorder,
-                        CircleShape,
-                    )
-                    .clickable { onTogglePlay() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (state.playing) "❚❚" else "▶",
-                    color = if (state.playing) StudioColors.Obsidian else StudioColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Black,
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(StudioColors.Panel)
-                    .border(1.dp, StudioColors.PanelBorder, CircleShape)
-                    .clickable { onStopAll() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "■",
-                    color = StudioColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Black,
-                )
-            }
-        }
-
-        // Center: Glowing Bar.Beat LCD
-        val lcdText = when {
-            state.isCountIn -> "IN -${state.countInBeat}"
-            state.songMode && state.playing -> "S${state.currentSongBlock + 1} · ${state.bar + 1}.${state.beat + 1}"
-            state.playing -> "${state.bar + 1}.${state.beat + 1}"
-            else -> "1.1"
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(StudioColors.Obsidian)
-                .border(
-                    1.dp,
-                    if (state.isCountIn) StudioColors.AccentRed else StudioColors.PanelBorder,
-                    RoundedCornerShape(10.dp),
-                )
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-        ) {
+            StudioPill(backLabel, true, StudioColors.AccentCyan, onBack)
             Text(
-                text = lcdText,
-                color = if (state.isCountIn) StudioColors.AccentRed else StudioColors.AccentMint,
-                fontFamily = FontFamily.Monospace,
+                text = title,
+                color = StudioColors.TextPrimary,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 15.sp,
+                letterSpacing = 0.8.sp,
             )
         }
-
-        // Right: Tempo Pill + I/O Pill with live input signal dot
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StudioColors.Panel)
-                    .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
-                    .clickable { onOpenTempo() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = "${state.bpm.toInt()} · ${state.loopBars}B",
-                    color = if (state.metronomeEnabled) StudioColors.AccentAmber else StudioColors.TextPrimary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StudioColors.Panel)
-                    .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
-                    .clickable { onOpenAudioSetup() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                val dotColor = when {
-                    !state.engineRunning -> StudioColors.AccentRed
-                    state.inputPeak > 0.08f -> StudioColors.AccentMint
-                    else -> StudioColors.TextMuted
-                }
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-                Text(
-                    text = "I/O",
-                    color = StudioColors.TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            content()
         }
     }
 }
 
 @Composable
-private fun CleanBottomNav(
-    current: StudioTab,
-    onSelect: (StudioTab) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(StudioColors.Charcoal)
-            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(16.dp))
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        StudioTab.entries.forEach { tab ->
-            val selected = tab == current
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) StudioColors.AccentCyan else Color.Transparent)
-                    .clickable { onSelect(tab) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = tab.label,
-                    color = if (selected) StudioColors.Obsidian else StudioColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TempoDialog(
+private fun GrooveMetronomePanel(
     state: StudioUiState,
-    onDismiss: () -> Unit,
     onBpmDelta: (Float) -> Unit,
     onTapTempo: () -> Unit,
-    onCycleLoopBars: () -> Unit,
+    onSelectTimeSig: (TimeSignatureOption) -> Unit,
+    onSelectCountInBars: (Int) -> Unit,
     onToggleMetronome: () -> Unit,
+    onMetronomeVolume: (Float) -> Unit,
+    onSelectClickStyle: (ClickStyleOption) -> Unit,
+    onToggleAccentBeat1: () -> Unit,
+    onSwingChange: (Float) -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = StudioColors.Charcoal,
-        title = {
-            Text("Tempo & Timing", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Sound & Groove Style Selector (switch live without losing recordings!)
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "RHYTHM INSTRUMENT (SWITCH LIVE)",
+                        color = StudioColors.AccentAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.7.sp,
+                    )
+                    StudioPill(
+                        text = if (state.metronomeEnabled) "ON" else "OFF",
+                        selected = state.metronomeEnabled,
+                        accent = StudioColors.AccentAmber,
+                        onClick = onToggleMetronome,
+                    )
+                }
+
+                val styles = ClickStyleOption.entries
+                for (row in 0 until 2) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0 until 3) {
+                            val opt = styles[row * 3 + col]
+                            StudioPill(
+                                text = opt.label,
+                                selected = state.clickStyle == opt,
+                                accent = StudioColors.AccentAmber,
+                                onClick = { onSelectClickStyle(opt) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                StudioSliderRow(
+                    label = "GROOVE VOLUME",
+                    valueText = "${(state.metronomeVolume * 100).roundToInt()}%",
+                    value = state.metronomeVolume,
+                    range = 0f..1f,
+                    accent = StudioColors.AccentAmber,
+                    onValueChange = onMetronomeVolume,
+                )
+                StudioSliderRow(
+                    label = "SWING FEEL",
+                    valueText = "${(state.swing * 100).roundToInt()}%",
+                    value = state.swing,
+                    range = 0f..0.65f,
+                    accent = StudioColors.AccentMint,
+                    onValueChange = onSwingChange,
+                )
+                StudioPill(
+                    text = if (state.accentBeat1) "ACCENT BEAT 1: ON" else "ACCENT BEAT 1: OFF",
+                    selected = state.accentBeat1,
+                    accent = StudioColors.AccentCyan,
+                    onClick = onToggleAccentBeat1,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        // Tempo, Time Signature & Count-In
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "TEMPO · SIGNATURE · COUNT-IN",
+                    color = StudioColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.7.sp,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StudioPill("-5", false, StudioColors.AccentCyan, { onBpmDelta(-5f) }, Modifier.weight(1f))
@@ -464,51 +541,137 @@ private fun TempoDialog(
                         text = "${state.bpm.toInt()} BPM",
                         color = StudioColors.TextPrimary,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         fontSize = 16.sp,
                     )
                     StudioPill("+1", false, StudioColors.AccentCyan, { onBpmDelta(1f) }, Modifier.weight(1f))
                     StudioPill("+5", false, StudioColors.AccentCyan, { onBpmDelta(5f) }, Modifier.weight(1f))
                 }
 
-                StudioPill(
-                    text = "TAP TEMPO",
-                    selected = false,
-                    accent = StudioColors.AccentCyan,
-                    onClick = onTapTempo,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                StudioPill("TAP TEMPO", false, StudioColors.AccentCyan, onTapTempo, Modifier.fillMaxWidth())
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StudioPill(
-                        text = "LOOP: ${state.loopBars} BARS",
-                        selected = false,
-                        accent = StudioColors.AccentMint,
-                        onClick = onCycleLoopBars,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StudioPill(
-                        text = if (state.metronomeEnabled) "CLICK: ON" else "CLICK: OFF",
-                        selected = state.metronomeEnabled,
-                        accent = StudioColors.AccentAmber,
-                        onClick = onToggleMetronome,
-                        modifier = Modifier.weight(1f),
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimeSignatureOption.entries.forEach { ts ->
+                        StudioPill(
+                            text = ts.label,
+                            selected = state.timeSig == ts,
+                            accent = StudioColors.AccentMint,
+                            onClick = { onSelectTimeSig(ts) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "NO COUNT-IN", 1 to "1-BAR COUNT", 2 to "2-BAR COUNT").forEach { (bars, lbl) ->
+                        StudioPill(
+                            text = lbl,
+                            selected = state.countInBars == bars,
+                            accent = StudioColors.AccentViolet,
+                            onClick = { onSelectCountInBars(bars) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan),
-            ) {
-                Text("DONE", color = StudioColors.Obsidian, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ProjectsPanel(
+    state: StudioUiState,
+    onProjectNameChange: (String) -> Unit,
+    onSaveProject: () -> Unit,
+    onLoadProject: (String) -> Unit,
+    onDeleteProject: (String) -> Unit,
+    onExportMixdown: () -> Unit,
+    onExportStems: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("EXPORT AUDIO (MUSIC / PIXELABE)", color = StudioColors.AccentMint, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onExportMixdown,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentMint),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("EXPORT MIX WAV", color = StudioColors.Obsidian, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Button(
+                        onClick = onExportStems,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentViolet),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("EXPORT STEMS", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
-        },
-    )
+        }
+
+        StudioCard(contentPadding = 12.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("SAVE / LOAD JAM SESSIONS", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = state.projectName,
+                        onValueChange = onProjectNameChange,
+                        singleLine = true,
+                        label = { Text("Session Name", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = onSaveProject,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("SAVE", color = StudioColors.Obsidian, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+
+                if (state.savedProjects.isEmpty()) {
+                    Text("No saved sessions yet.", color = StudioColors.TextMuted, fontSize = 11.sp)
+                } else {
+                    state.savedProjects.forEach { proj ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(StudioColors.Obsidian)
+                                .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(9.dp))
+                                .clickable { onLoadProject(proj.slug) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(proj.name, color = StudioColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(proj.updatedLabel, color = StudioColors.TextMuted, fontSize = 10.sp)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StudioPill("LOAD", false, StudioColors.AccentMint, { onLoadProject(proj.slug) })
+                                StudioPill("×", false, StudioColors.AccentRed, { onDeleteProject(proj.slug) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
 }
 
 @Composable
@@ -542,7 +705,7 @@ private fun AudioSetupDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("INPUT DEVICE (Mic / USB-C Interface)", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("INPUT DEVICE (Mic / USB-C Guitar Interface)", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 state.inputDevices.forEach { dev ->
                     val sel = dev.id == state.selectedInputId
                     Row(
@@ -586,36 +749,13 @@ private fun AudioSetupDialog(
                     }
                 }
 
-                Text(
-                    "INPUT GAIN BOOST: ${"%.1f".format(state.inputGain)}x",
-                    color = StudioColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Slider(
-                    value = state.inputGain,
-                    onValueChange = onInputGainChange,
-                    valueRange = 0.5f..6.0f,
-                )
+                Text("INPUT GAIN BOOST: ${"%.1f".format(state.inputGain)}x", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Slider(value = state.inputGain, onValueChange = onInputGainChange, valueRange = 0.5f..6.0f)
 
-                Text(
-                    "OVERDUB LATENCY TRIM: ${state.latencyCompMs.toInt()} ms",
-                    color = StudioColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Slider(
-                    value = state.latencyCompMs,
-                    onValueChange = onLatencyCompChange,
-                    valueRange = 0f..150f,
-                )
+                Text("OVERDUB LATENCY TRIM: ${state.latencyCompMs.toInt()} ms", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Slider(value = state.latencyCompMs, onValueChange = onLatencyCompChange, valueRange = 0f..150f)
 
-                Text(
-                    "IN-APP OTA UPDATE SERVER (Wi-Fi / USB)",
-                    color = StudioColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                Text("IN-APP OTA UPDATE SERVER (Wi-Fi / USB)", color = StudioColors.AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = state.otaServerHost,
                     onValueChange = onOtaHostChange,
@@ -641,12 +781,7 @@ private fun AudioSetupDialog(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    Text(
-                        text = state.otaStatus,
-                        color = StudioColors.TextMuted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Text(state.otaStatus, color = StudioColors.TextMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 }
             }
         },

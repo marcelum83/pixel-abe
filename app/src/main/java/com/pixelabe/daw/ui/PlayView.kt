@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixelabe.daw.model.DRUM_PAD_NAMES
 import com.pixelabe.daw.model.PlayInstrument
-import com.pixelabe.daw.model.SCENE_NAMES
 import com.pixelabe.daw.model.StudioUiState
 import com.pixelabe.daw.model.SynthScale
 import com.pixelabe.daw.model.midiToNoteName
@@ -46,16 +45,13 @@ import com.pixelabe.daw.ui.theme.StudioColors
 fun PlayView(
     state: StudioUiState,
     onSelectInstrument: (PlayInstrument) -> Unit,
-    onSelectScene: (Int) -> Unit,
-    // Drum callbacks
     onToggleDrums: () -> Unit,
     onTriggerDrumPad: (Int) -> Unit,
     onSelectDrumPad: (Int) -> Unit,
-    onToggleDrumStep: (Int, Int, Int) -> Unit,
-    onClearDrumScene: (Int) -> Unit,
+    onToggleDrumStep: (Int, Int) -> Unit,
+    onClearDrums: () -> Unit,
     onImportDrumWav: (Int) -> Unit,
     onClearDrumSample: (Int) -> Unit,
-    // Synth callbacks
     onToggleSynth: () -> Unit,
     onSynthParam: (Int, Float) -> Unit,
     onSynthScale: (SynthScale) -> Unit,
@@ -63,8 +59,8 @@ fun PlayView(
     onToggleSynthRecSeq: () -> Unit,
     onSynthNoteOn: (Int) -> Unit,
     onSynthNoteOff: (Int) -> Unit,
-    onClearSynthStep: (Int, Int) -> Unit,
-    onClearSynthScene: (Int) -> Unit,
+    onClearSynthStep: (Int) -> Unit,
+    onClearSynth: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -72,49 +68,37 @@ fun PlayView(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Instrument Switcher + Scene Pill
+        // Instrument Switcher (808 DRUMS | POLY SYNTH)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(StudioColors.Charcoal)
+                .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(StudioColors.Charcoal)
-                    .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(12.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                PlayInstrument.entries.forEach { inst ->
-                    val selected = state.playInstrument == inst
-                    val accent = if (inst == PlayInstrument.DRUMS) Color(0xFFFF6B9D) else StudioColors.AccentViolet
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) accent else Color.Transparent)
-                            .clickable { onSelectInstrument(inst) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = inst.label,
-                            color = if (selected) StudioColors.Obsidian else StudioColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.6.sp,
-                        )
-                    }
+            PlayInstrument.entries.forEach { inst ->
+                val selected = state.playInstrument == inst
+                val accent = if (inst == PlayInstrument.DRUMS) Color(0xFFFF6B9D) else StudioColors.AccentViolet
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) accent else Color.Transparent)
+                        .clickable { onSelectInstrument(inst) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = inst.label,
+                        color = if (selected) StudioColors.Obsidian else StudioColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp,
+                    )
                 }
             }
-
-            StudioPill(
-                text = "SCN ${SCENE_NAMES[state.activeScene]}",
-                selected = false,
-                onClick = { onSelectScene((state.activeScene + 1) % 4) },
-            )
         }
 
         if (state.playInstrument == PlayInstrument.DRUMS) {
@@ -124,7 +108,7 @@ fun PlayView(
                 onTriggerDrumPad = onTriggerDrumPad,
                 onSelectDrumPad = onSelectDrumPad,
                 onToggleDrumStep = onToggleDrumStep,
-                onClearDrumScene = onClearDrumScene,
+                onClearDrums = onClearDrums,
                 onImportDrumWav = onImportDrumWav,
                 onClearDrumSample = onClearDrumSample,
             )
@@ -139,7 +123,7 @@ fun PlayView(
                 onSynthNoteOn = onSynthNoteOn,
                 onSynthNoteOff = onSynthNoteOff,
                 onClearSynthStep = onClearSynthStep,
-                onClearSynthScene = onClearSynthScene,
+                onClearSynth = onClearSynth,
             )
         }
     }
@@ -151,13 +135,12 @@ private fun DrumsWorkspace(
     onToggleDrums: () -> Unit,
     onTriggerDrumPad: (Int) -> Unit,
     onSelectDrumPad: (Int) -> Unit,
-    onToggleDrumStep: (Int, Int, Int) -> Unit,
-    onClearDrumScene: (Int) -> Unit,
+    onToggleDrumStep: (Int, Int) -> Unit,
+    onClearDrums: () -> Unit,
     onImportDrumWav: (Int) -> Unit,
     onClearDrumSample: (Int) -> Unit,
 ) {
     val accent = Color(0xFFFF6B9D)
-    val scene = state.activeScene
     val selPad = state.drums.selectedPad
     val padColors = listOf(
         Color(0xFFFF5A5F),
@@ -168,7 +151,6 @@ private fun DrumsWorkspace(
         Color(0xFFA8E838),
     )
 
-    // 6 Large Finger-Drum / One-Shot Sampler Pads (2 rows x 3 cols)
     StudioCard(contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -177,7 +159,7 @@ private fun DrumsWorkspace(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "DRUM PADS · TAP TO PLAY",
+                    text = "808 PADS & WAV SAMPLER",
                     color = StudioColors.TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -205,7 +187,7 @@ private fun DrumsWorkspace(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(86.dp)
+                                .height(82.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (isSel) pColor.copy(alpha = 0.24f) else StudioColors.Obsidian)
                                 .border(
@@ -219,7 +201,6 @@ private fun DrumsWorkspace(
                                 }
                                 .padding(8.dp),
                         ) {
-                            // Top-right WAV sample import / clear chip
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -261,9 +242,8 @@ private fun DrumsWorkspace(
         }
     }
 
-    // 16-Step Sequencer for the Selected Pad
     val padColor = padColors[selPad]
-    val padSteps = state.drums.patterns[scene][selPad]
+    val padSteps = state.drums.patterns[selPad]
     StudioCard(contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -272,21 +252,14 @@ private fun DrumsWorkspace(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "16-STEP PATTERN · ${DRUM_PAD_NAMES[selPad]} (SCN ${SCENE_NAMES[scene]})",
+                    text = "16-STEP GROOVE · ${DRUM_PAD_NAMES[selPad]}",
                     color = padColor,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.6.sp,
                 )
-                StudioPill(
-                    text = "CLEAR",
-                    selected = false,
-                    accent = StudioColors.AccentRed,
-                    onClick = { onClearDrumScene(scene) },
-                )
+                StudioPill("CLEAR", false, StudioColors.AccentRed, onClearDrums)
             }
 
-            // Two spacious rows of 8 steps
             for (half in 0 until 2) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -300,7 +273,7 @@ private fun DrumsWorkspace(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
                                     when {
@@ -314,7 +287,7 @@ private fun DrumsWorkspace(
                                     color = if (isPlayhead) Color.White else StudioColors.PanelBorder,
                                     shape = RoundedCornerShape(8.dp),
                                 )
-                                .clickable { onToggleDrumStep(scene, selPad, step) },
+                                .clickable { onToggleDrumStep(selPad, step) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -342,14 +315,12 @@ private fun SynthWorkspace(
     onToggleSynthRecSeq: () -> Unit,
     onSynthNoteOn: (Int) -> Unit,
     onSynthNoteOff: (Int) -> Unit,
-    onClearSynthStep: (Int, Int) -> Unit,
-    onClearSynthScene: (Int) -> Unit,
+    onClearSynthStep: (Int) -> Unit,
+    onClearSynth: () -> Unit,
 ) {
     val accent = StudioColors.AccentViolet
     val syn = state.synth
-    val scene = state.activeScene
 
-    // Top Synth Header & Scale Selector
     StudioCard(contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -358,18 +329,8 @@ private fun SynthWorkspace(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioPill(
-                        text = if (syn.enabled) "SEQ ON" else "SEQ OFF",
-                        selected = syn.enabled,
-                        accent = accent,
-                        onClick = onToggleSynth,
-                    )
-                    StudioPill(
-                        text = if (syn.recordToSeq) "● REC SEQ" else "REC SEQ",
-                        selected = syn.recordToSeq,
-                        accent = StudioColors.AccentRed,
-                        onClick = onToggleSynthRecSeq,
-                    )
+                    StudioPill(if (syn.enabled) "SEQ ON" else "SEQ OFF", syn.enabled, accent, onToggleSynth)
+                    StudioPill(if (syn.recordToSeq) "● REC SEQ" else "REC SEQ", syn.recordToSeq, StudioColors.AccentRed, onToggleSynthRecSeq)
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -387,23 +348,12 @@ private fun SynthWorkspace(
                 }
             }
 
-            // Scale Selector
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SynthScale.entries.forEach { sc ->
-                    StudioPill(
-                        text = sc.label,
-                        selected = syn.scale == sc,
-                        accent = accent,
-                        onClick = { onSynthScale(sc) },
-                        modifier = Modifier.weight(1f),
-                    )
+                    StudioPill(sc.label, syn.scale == sc, accent, { onSynthScale(sc) }, Modifier.weight(1f))
                 }
             }
 
-            // 4 Synth Tone Macros (2x2 clean grid)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StudioSliderRow(
                     label = "WAVE",
@@ -451,7 +401,6 @@ private fun SynthWorkspace(
         }
     }
 
-    // Scale-Locked Touch Pad Keyboard (2 rows x 6 expressive hold-to-sustain pads)
     StudioCard(contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -459,23 +408,18 @@ private fun SynthWorkspace(
                 color = StudioColors.TextMuted,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp,
             )
             val notes = syn.scale.intervals.map { (syn.rootMidi + it).coerceIn(24, 108) }
-            // Top row = higher notes (6..11), bottom row = lower notes (0..5)
             val rows = listOf(notes.subList(6, 12), notes.subList(0, 6))
             rows.forEach { rowNotes ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowNotes.forEach { midi ->
                         var held by remember(midi) { mutableStateOf(false) }
                         val isRoot = (midi - syn.rootMidi) % 12 == 0
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(68.dp)
+                                .height(64.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     when {
@@ -484,11 +428,7 @@ private fun SynthWorkspace(
                                         else -> StudioColors.Obsidian
                                     }
                                 )
-                                .border(
-                                    1.dp,
-                                    if (held || isRoot) accent else StudioColors.PanelBorder,
-                                    RoundedCornerShape(10.dp),
-                                )
+                                .border(1.dp, if (held || isRoot) accent else StudioColors.PanelBorder, RoundedCornerShape(10.dp))
                                 .pointerInput(midi, syn.recordToSeq) {
                                     awaitEachGesture {
                                         awaitFirstDown(requireUnconsumed = false)
@@ -515,8 +455,6 @@ private fun SynthWorkspace(
         }
     }
 
-    // 16-Step Synth Sequencer Readout
-    val seqNotes = syn.seqNotes[scene]
     StudioCard(contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -524,22 +462,14 @@ private fun SynthWorkspace(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "SEQ NOTES · TAP STEP TO CLEAR",
-                    color = StudioColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                StudioPill("CLEAR", false, StudioColors.AccentRed, { onClearSynthScene(scene) })
+                Text("SEQ NOTES · TAP TO CLEAR", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                StudioPill("CLEAR", false, StudioColors.AccentRed, onClearSynth)
             }
             for (half in 0 until 2) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (i in 0 until 8) {
                         val st = half * 8 + i
-                        val note = seqNotes[st]
+                        val note = syn.seqNotes[st]
                         val isPlayhead = state.playing && syn.enabled && state.step16 == st
                         Box(
                             modifier = Modifier
@@ -552,7 +482,7 @@ private fun SynthWorkspace(
                                     if (isPlayhead) Color.White else if (note >= 0) accent else StudioColors.PanelBorder,
                                     RoundedCornerShape(7.dp),
                                 )
-                                .clickable { onClearSynthStep(scene, st) },
+                                .clickable { onClearSynthStep(st) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
