@@ -1,27 +1,19 @@
 package com.pixelabe.daw.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,10 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,157 +32,213 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pixelabe.daw.model.ClipSlotUi
-import com.pixelabe.daw.model.ClipState
 import com.pixelabe.daw.model.InputChannelMode
+import com.pixelabe.daw.model.PlayInstrument
+import com.pixelabe.daw.model.StudioTab
 import com.pixelabe.daw.model.StudioUiState
-import com.pixelabe.daw.model.TrackUiState
+import com.pixelabe.daw.model.SynthScale
 import com.pixelabe.daw.ui.theme.StudioColors
 
 @Composable
 fun StudioScreen(
     state: StudioUiState,
+    onSelectTab: (StudioTab) -> Unit,
+    onSelectScene: (Int) -> Unit,
     onTogglePlay: () -> Unit,
     onStopAll: () -> Unit,
     onBpmDelta: (Float) -> Unit,
     onTapTempo: () -> Unit,
     onCycleLoopBars: () -> Unit,
     onToggleMetronome: () -> Unit,
-    onToggleTrackCount: () -> Unit,
+    // Tracks & FX
     onTapClip: (Int, Int) -> Unit,
     onClearClip: (Int, Int) -> Unit,
-    onLaunchScene: (Int) -> Unit,
     onTrackGain: (Int, Float) -> Unit,
+    onTrackPan: (Int, Float) -> Unit,
     onTrackMute: (Int) -> Unit,
     onTrackSolo: (Int) -> Unit,
     onTrackMonitor: (Int) -> Unit,
+    onSelectFxTrack: (Int) -> Unit,
+    onFxParam: (Int, Int, Float) -> Unit,
+    onResetFx: (Int) -> Unit,
+    // Play (Drums & Synth)
+    onSelectInstrument: (PlayInstrument) -> Unit,
+    onToggleDrums: () -> Unit,
+    onTriggerDrumPad: (Int) -> Unit,
+    onSelectDrumPad: (Int) -> Unit,
+    onToggleDrumStep: (Int, Int, Int) -> Unit,
+    onClearDrumScene: (Int) -> Unit,
+    onImportDrumWav: (Int) -> Unit,
+    onClearDrumSample: (Int) -> Unit,
+    onToggleSynth: () -> Unit,
+    onSynthParam: (Int, Float) -> Unit,
+    onSynthScale: (SynthScale) -> Unit,
+    onSynthOctaveDelta: (Int) -> Unit,
+    onToggleSynthRecSeq: () -> Unit,
+    onSynthNoteOn: (Int) -> Unit,
+    onSynthNoteOff: (Int) -> Unit,
+    onClearSynthStep: (Int, Int) -> Unit,
+    onClearSynthScene: (Int) -> Unit,
+    // Song, Projects, Export
+    onAddSongBlock: (Int) -> Unit,
+    onCycleBlockBars: (Long) -> Unit,
+    onRemoveBlock: (Long) -> Unit,
+    onPlaySong: () -> Unit,
+    onRecordLinearOverdub: () -> Unit,
+    onClearLinear: () -> Unit,
+    onProjectNameChange: (String) -> Unit,
+    onSaveProject: () -> Unit,
+    onLoadProject: (String) -> Unit,
+    onDeleteProject: (String) -> Unit,
+    onExportMixdown: () -> Unit,
+    onExportStems: () -> Unit,
+    // Audio I/O & OTA
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
     onSelectChannelMode: (InputChannelMode) -> Unit,
     onLatencyCompChange: (Float) -> Unit,
     onInputGainChange: (Float) -> Unit,
     onRefreshDevices: () -> Unit,
-    onExportWav: () -> Unit,
     onOtaHostChange: (String) -> Unit,
     onCheckOtaUpdate: () -> Unit,
 ) {
     var showAudioDialog by remember { mutableStateOf(false) }
+    var showTempoDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioColors.Obsidian)
             .statusBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        TransportHeader(
+        // 1. Clean Single-Row Hardware Top Bar
+        CleanTopBar(
             state = state,
             onTogglePlay = onTogglePlay,
             onStopAll = onStopAll,
-            onBpmDelta = onBpmDelta,
-            onTapTempo = onTapTempo,
-            onCycleLoopBars = onCycleLoopBars,
-            onToggleMetronome = onToggleMetronome,
-            onToggleTrackCount = onToggleTrackCount,
+            onOpenTempo = { showTempoDialog = true },
             onOpenAudioSetup = {
                 onRefreshDevices()
                 showAudioDialog = true
             },
-            onExportWav = onExportWav,
         )
 
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val isLandscape = maxWidth > maxHeight
-            val visibleTracks = state.tracks.take(state.visibleTrackCount)
+        // 2. Focused Workspace Content (One Clean View At A Time)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (state.currentTab) {
+                StudioTab.TRACKS -> TracksView(
+                    state = state,
+                    onSelectScene = onSelectScene,
+                    onTapClip = onTapClip,
+                    onClearClip = onClearClip,
+                    onTrackGain = onTrackGain,
+                    onTrackMute = onTrackMute,
+                    onTrackSolo = onTrackSolo,
+                    onTrackMonitor = onTrackMonitor,
+                    onOpenTrackFx = { trIdx ->
+                        onSelectFxTrack(trIdx)
+                        onSelectTab(StudioTab.FX)
+                    },
+                    onToggleDrums = onToggleDrums,
+                    onToggleSynth = onToggleSynth,
+                    onOpenInstrument = { inst ->
+                        onSelectInstrument(inst)
+                        onSelectTab(StudioTab.PLAY)
+                    },
+                )
 
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SessionGrid(
-                        tracks = visibleTracks,
-                        loopProgress = state.loopProgress,
-                        modifier = Modifier.weight(0.64f).fillMaxHeight(),
-                        onTapClip = onTapClip,
-                        onClearClip = onClearClip,
-                        onLaunchScene = onLaunchScene,
-                    )
-                    MixerStripPanel(
-                        tracks = visibleTracks,
-                        speakerGuard = state.speakerGuardActive,
-                        masterPeakL = state.masterPeakL,
-                        masterPeakR = state.masterPeakR,
-                        modifier = Modifier.weight(0.36f).fillMaxHeight(),
-                        onTrackGain = onTrackGain,
-                        onTrackMute = onTrackMute,
-                        onTrackSolo = onTrackSolo,
-                        onTrackMonitor = onTrackMonitor,
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SessionGrid(
-                        tracks = visibleTracks,
-                        loopProgress = state.loopProgress,
-                        modifier = Modifier.weight(0.60f).fillMaxWidth(),
-                        onTapClip = onTapClip,
-                        onClearClip = onClearClip,
-                        onLaunchScene = onLaunchScene,
-                    )
-                    MixerStripPanel(
-                        tracks = visibleTracks,
-                        speakerGuard = state.speakerGuardActive,
-                        masterPeakL = state.masterPeakL,
-                        masterPeakR = state.masterPeakR,
-                        modifier = Modifier.weight(0.40f).fillMaxWidth(),
-                        onTrackGain = onTrackGain,
-                        onTrackMute = onTrackMute,
-                        onTrackSolo = onTrackSolo,
-                        onTrackMonitor = onTrackMonitor,
-                    )
-                }
+                StudioTab.PLAY -> PlayView(
+                    state = state,
+                    onSelectInstrument = onSelectInstrument,
+                    onSelectScene = onSelectScene,
+                    onToggleDrums = onToggleDrums,
+                    onTriggerDrumPad = onTriggerDrumPad,
+                    onSelectDrumPad = onSelectDrumPad,
+                    onToggleDrumStep = onToggleDrumStep,
+                    onClearDrumScene = onClearDrumScene,
+                    onImportDrumWav = onImportDrumWav,
+                    onClearDrumSample = onClearDrumSample,
+                    onToggleSynth = onToggleSynth,
+                    onSynthParam = onSynthParam,
+                    onSynthScale = onSynthScale,
+                    onSynthOctaveDelta = onSynthOctaveDelta,
+                    onToggleSynthRecSeq = onToggleSynthRecSeq,
+                    onSynthNoteOn = onSynthNoteOn,
+                    onSynthNoteOff = onSynthNoteOff,
+                    onClearSynthStep = onClearSynthStep,
+                    onClearSynthScene = onClearSynthScene,
+                )
+
+                StudioTab.FX -> FxView(
+                    state = state,
+                    onSelectTrack = onSelectFxTrack,
+                    onTrackGain = onTrackGain,
+                    onTrackPan = onTrackPan,
+                    onTrackMute = onTrackMute,
+                    onTrackSolo = onTrackSolo,
+                    onTrackMonitor = onTrackMonitor,
+                    onFxParam = onFxParam,
+                    onResetFx = onResetFx,
+                )
+
+                StudioTab.SONG -> SongView(
+                    state = state,
+                    onAddSongBlock = onAddSongBlock,
+                    onCycleBlockBars = onCycleBlockBars,
+                    onRemoveBlock = onRemoveBlock,
+                    onPlaySong = onPlaySong,
+                    onRecordLinearOverdub = onRecordLinearOverdub,
+                    onClearLinear = onClearLinear,
+                    onLinearGain = { onTrackGain(6, it) },
+                    onOpenLinearFx = {
+                        onSelectFxTrack(6)
+                        onSelectTab(StudioTab.FX)
+                    },
+                    onProjectNameChange = onProjectNameChange,
+                    onSaveProject = onSaveProject,
+                    onLoadProject = onLoadProject,
+                    onDeleteProject = onDeleteProject,
+                    onExportMixdown = onExportMixdown,
+                    onExportStems = onExportStems,
+                )
             }
         }
 
-        // Bottom Status & Engine Telemetry Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(StudioColors.Charcoal)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = state.statusMessage,
-                color = StudioColors.TextMuted,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${state.sampleRate / 1000}kHz · ${state.framesPerBurst}b · ${"%.1f".format(state.estimatedLatencyMs)}ms",
-                color = if (state.engineRunning) StudioColors.AccentMint else StudioColors.AccentRed,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        // Subtle 1-line status hint
+        Text(
+            text = state.statusMessage,
+            color = StudioColors.TextMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        // 3. Clean 4-Tab Pill Navigation Bar
+        CleanBottomNav(
+            current = state.currentTab,
+            onSelect = onSelectTab,
+        )
+    }
+
+    if (showTempoDialog) {
+        TempoDialog(
+            state = state,
+            onDismiss = { showTempoDialog = false },
+            onBpmDelta = onBpmDelta,
+            onTapTempo = onTapTempo,
+            onCycleLoopBars = onCycleLoopBars,
+            onToggleMetronome = onToggleMetronome,
+        )
     }
 
     if (showAudioDialog) {
@@ -212,426 +257,258 @@ fun StudioScreen(
 }
 
 @Composable
-private fun TransportHeader(
+private fun CleanTopBar(
     state: StudioUiState,
     onTogglePlay: () -> Unit,
     onStopAll: () -> Unit,
+    onOpenTempo: () -> Unit,
+    onOpenAudioSetup: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(StudioColors.Charcoal)
+            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // Left: Play + Stop circular buttons
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(if (state.playing) StudioColors.AccentMint else StudioColors.Panel)
+                    .border(
+                        1.dp,
+                        if (state.playing) StudioColors.AccentMint else StudioColors.PanelBorder,
+                        CircleShape,
+                    )
+                    .clickable { onTogglePlay() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (state.playing) "❚❚" else "▶",
+                    color = if (state.playing) StudioColors.Obsidian else StudioColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(StudioColors.Panel)
+                    .border(1.dp, StudioColors.PanelBorder, CircleShape)
+                    .clickable { onStopAll() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "■",
+                    color = StudioColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+        }
+
+        // Center: Glowing Bar.Beat LCD
+        val lcdText = when {
+            state.isCountIn -> "IN -${state.countInBeat}"
+            state.songMode && state.playing -> "S${state.currentSongBlock + 1} · ${state.bar + 1}.${state.beat + 1}"
+            state.playing -> "${state.bar + 1}.${state.beat + 1}"
+            else -> "1.1"
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(StudioColors.Obsidian)
+                .border(
+                    1.dp,
+                    if (state.isCountIn) StudioColors.AccentRed else StudioColors.PanelBorder,
+                    RoundedCornerShape(10.dp),
+                )
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = lcdText,
+                color = if (state.isCountIn) StudioColors.AccentRed else StudioColors.AccentMint,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+            )
+        }
+
+        // Right: Tempo Pill + I/O Pill with live input signal dot
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.Panel)
+                    .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .clickable { onOpenTempo() }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "${state.bpm.toInt()} · ${state.loopBars}B",
+                    color = if (state.metronomeEnabled) StudioColors.AccentAmber else StudioColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.Panel)
+                    .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .clickable { onOpenAudioSetup() }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                val dotColor = when {
+                    !state.engineRunning -> StudioColors.AccentRed
+                    state.inputPeak > 0.08f -> StudioColors.AccentMint
+                    else -> StudioColors.TextMuted
+                }
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+                Text(
+                    text = "I/O",
+                    color = StudioColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CleanBottomNav(
+    current: StudioTab,
+    onSelect: (StudioTab) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioColors.Charcoal)
+            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(16.dp))
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        StudioTab.entries.forEach { tab ->
+            val selected = tab == current
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) StudioColors.AccentCyan else Color.Transparent)
+                    .clickable { onSelect(tab) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = tab.label,
+                    color = if (selected) StudioColors.Obsidian else StudioColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempoDialog(
+    state: StudioUiState,
+    onDismiss: () -> Unit,
     onBpmDelta: (Float) -> Unit,
     onTapTempo: () -> Unit,
     onCycleLoopBars: () -> Unit,
     onToggleMetronome: () -> Unit,
-    onToggleTrackCount: () -> Unit,
-    onOpenAudioSetup: () -> Unit,
-    onExportWav: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(StudioColors.Charcoal)
-            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        // Row 1: Brand + Bar/Beat Display + Input LED + IO & Export
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "PIXEL ABE",
-                color = StudioColors.AccentCyan,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp,
-            )
-            // Live Bar.Beat / Count-In LCD
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(StudioColors.Obsidian)
-                    .border(
-                        1.dp,
-                        if (state.isCountIn) StudioColors.AccentRed else StudioColors.PanelBorder,
-                        RoundedCornerShape(6.dp),
-                    )
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                val lcdText = when {
-                    state.isCountIn -> "IN -${state.countInBeat}"
-                    state.playing -> "${state.bar + 1}.${state.beat + 1}"
-                    else -> "1.1"
-                }
-                Text(
-                    text = lcdText,
-                    color = if (state.isCountIn) StudioColors.AccentRed else StudioColors.AccentMint,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
-            }
-            // Live Input Peak Dot
-            LedBarHorizontal(
-                level = state.inputPeak,
-                label = "IN",
-                modifier = Modifier.weight(1f).height(22.dp),
-            )
-            CompactChipButton("I/O", StudioColors.Panel, onOpenAudioSetup)
-            CompactChipButton("WAV", StudioColors.AccentViolet.copy(alpha = 0.85f), onExportWav)
-        }
-
-        // Row 2: Transport + BPM + Tap + Bars + Click + 4/8 Trk
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            CompactChipButton(
-                text = if (state.playing) "PAUSE" else "PLAY",
-                bg = if (state.playing) StudioColors.AccentMint else Color(0xFF1C4A3A),
-                fg = if (state.playing) StudioColors.Obsidian else StudioColors.TextPrimary,
-                onClick = onTogglePlay,
-            )
-            CompactChipButton("STOP", StudioColors.Panel, onStopAll)
-            CompactChipButton("-", StudioColors.Panel, { onBpmDelta(-5f) })
-            CompactChipButton("${state.bpm.toInt()} BPM", StudioColors.Obsidian, onTapTempo)
-            CompactChipButton("+", StudioColors.Panel, { onBpmDelta(5f) })
-            CompactChipButton("${state.loopBars}B", StudioColors.Panel, onCycleLoopBars)
-            CompactChipButton(
-                text = "CLK",
-                bg = if (state.metronomeEnabled) StudioColors.AccentAmber else StudioColors.Panel,
-                fg = if (state.metronomeEnabled) StudioColors.Obsidian else StudioColors.TextMuted,
-                onClick = onToggleMetronome,
-            )
-            CompactChipButton("${state.visibleTrackCount}T", StudioColors.Panel, onToggleTrackCount)
-        }
-    }
-}
-
-@Composable
-private fun SessionGrid(
-    tracks: List<TrackUiState>,
-    loopProgress: Float,
-    modifier: Modifier,
-    onTapClip: (Int, Int) -> Unit,
-    onClearClip: (Int, Int) -> Unit,
-    onLaunchScene: (Int) -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(StudioColors.Charcoal)
-            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        // Track Column Headers
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            tracks.forEach { tr ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(tr.accent.copy(alpha = 0.22f))
-                        .border(1.dp, tr.accent.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
-                        .padding(vertical = 3.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tr.name,
-                        color = StudioColors.TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier.width(46.dp).padding(vertical = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("SCN", color = StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // 4 Scene Rows
-        for (scene in 0 until 4) {
-            Row(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                tracks.forEach { tr ->
-                    val clip = tr.clips[scene]
-                    ClipPad(
-                        clip = clip,
-                        accent = tr.accent,
-                        loopProgress = loopProgress,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onTap = { onTapClip(tr.index, scene) },
-                        onLongPress = { onClearClip(tr.index, scene) },
-                    )
-                }
-                // Scene Launch Pad
-                Box(
-                    modifier = Modifier
-                        .width(46.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(StudioColors.Panel)
-                        .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(7.dp))
-                        .clickable { onLaunchScene(scene) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "▶ ${scene + 1}",
-                        color = StudioColors.AccentCyan,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ClipPad(
-    clip: ClipSlotUi,
-    accent: Color,
-    loopProgress: Float,
-    modifier: Modifier,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-) {
-    val bg = when (clip.state) {
-        ClipState.EMPTY -> StudioColors.Obsidian
-        ClipState.COUNT_IN -> StudioColors.AccentAmber.copy(alpha = 0.30f)
-        ClipState.RECORDING -> StudioColors.AccentRed.copy(alpha = 0.42f)
-        ClipState.QUEUED_PLAY -> accent.copy(alpha = 0.28f)
-        ClipState.PLAYING -> accent.copy(alpha = 0.34f)
-        ClipState.STOPPED -> StudioColors.Panel
-    }
-    val border = when (clip.state) {
-        ClipState.EMPTY -> StudioColors.PanelBorder
-        ClipState.COUNT_IN -> StudioColors.AccentAmber
-        ClipState.RECORDING -> StudioColors.AccentRed
-        ClipState.QUEUED_PLAY -> StudioColors.AccentAmber
-        ClipState.PLAYING -> accent
-        ClipState.STOPPED -> accent.copy(alpha = 0.55f)
-    }
-    val label = when (clip.state) {
-        ClipState.EMPTY -> "● REC"
-        ClipState.COUNT_IN -> "WAIT"
-        ClipState.RECORDING -> "REC..."
-        ClipState.QUEUED_PLAY -> "NEXT"
-        ClipState.PLAYING -> "▶ LOOP"
-        ClipState.STOPPED -> "■ CLIP"
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.5.dp, border, RoundedCornerShape(8.dp))
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .padding(4.dp),
-    ) {
-        if (clip.peaks.isNotEmpty() && clip.state != ClipState.EMPTY) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val midY = h * 0.5f
-                val step = w / clip.peaks.size.coerceAtLeast(1)
-                clip.peaks.forEachIndexed { idx, pk ->
-                    val x = idx * step + step * 0.5f
-                    val half = (pk.coerceIn(0f, 1f) * h * 0.44f).coerceAtLeast(1.5f)
-                    drawLine(
-                        color = accent.copy(alpha = 0.85f),
-                        start = Offset(x, midY - half),
-                        end = Offset(x, midY + half),
-                        strokeWidth = (step * 0.65f).coerceIn(1.5f, 4f),
-                    )
-                }
-                if (clip.state == ClipState.PLAYING || clip.state == ClipState.RECORDING) {
-                    val px = w * loopProgress.coerceIn(0f, 1f)
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.9f),
-                        start = Offset(px, 0f),
-                        end = Offset(px, h),
-                        strokeWidth = 2f,
-                    )
-                }
-            }
-        }
-        Text(
-            text = label,
-            color = if (clip.state == ClipState.EMPTY) StudioColors.TextMuted else StudioColors.TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopStart),
-        )
-    }
-}
-
-@Composable
-private fun MixerStripPanel(
-    tracks: List<TrackUiState>,
-    speakerGuard: Boolean,
-    masterPeakL: Float,
-    masterPeakR: Float,
-    modifier: Modifier,
-    onTrackGain: (Int, Float) -> Unit,
-    onTrackMute: (Int) -> Unit,
-    onTrackSolo: (Int) -> Unit,
-    onTrackMonitor: (Int) -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(StudioColors.Charcoal)
-            .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(10.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = if (speakerGuard) "MIXER (MON LOCKED: SPEAKER)" else "MIXER (HEADPHONES LIVE MON)",
-                color = if (speakerGuard) StudioColors.TextMuted else StudioColors.AccentMint,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            LedBarHorizontal(
-                level = maxOf(masterPeakL, masterPeakR),
-                label = "MST",
-                modifier = Modifier.width(86.dp).height(16.dp),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            tracks.forEach { tr ->
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioColors.Charcoal,
+        title = {
+            Text("Tempo & Timing", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(StudioColors.Obsidian)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 4.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(tr.accent),
-                    )
+                    StudioPill("-5", false, StudioColors.AccentCyan, { onBpmDelta(-5f) }, Modifier.weight(1f))
+                    StudioPill("-1", false, StudioColors.AccentCyan, { onBpmDelta(-1f) }, Modifier.weight(1f))
                     Text(
-                        text = tr.name,
+                        text = "${state.bpm.toInt()} BPM",
                         color = StudioColors.TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(36.dp),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
                     )
-                    CompactChipButton(
-                        text = "M",
-                        bg = if (tr.muted) StudioColors.AccentAmber else StudioColors.Panel,
-                        fg = if (tr.muted) StudioColors.Obsidian else StudioColors.TextPrimary,
-                        onClick = { onTrackMute(tr.index) },
+                    StudioPill("+1", false, StudioColors.AccentCyan, { onBpmDelta(1f) }, Modifier.weight(1f))
+                    StudioPill("+5", false, StudioColors.AccentCyan, { onBpmDelta(5f) }, Modifier.weight(1f))
+                }
+
+                StudioPill(
+                    text = "TAP TEMPO",
+                    selected = false,
+                    accent = StudioColors.AccentCyan,
+                    onClick = onTapTempo,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StudioPill(
+                        text = "LOOP: ${state.loopBars} BARS",
+                        selected = false,
+                        accent = StudioColors.AccentMint,
+                        onClick = onCycleLoopBars,
+                        modifier = Modifier.weight(1f),
                     )
-                    CompactChipButton(
-                        text = "S",
-                        bg = if (tr.solo) StudioColors.AccentViolet else StudioColors.Panel,
-                        fg = StudioColors.TextPrimary,
-                        onClick = { onTrackSolo(tr.index) },
-                    )
-                    CompactChipButton(
-                        text = "MON",
-                        bg = if (tr.monitor && !speakerGuard) StudioColors.AccentMint else StudioColors.Panel,
-                        fg = if (tr.monitor && !speakerGuard) StudioColors.Obsidian else StudioColors.TextMuted,
-                        onClick = { onTrackMonitor(tr.index) },
-                    )
-                    Slider(
-                        value = tr.gain,
-                        onValueChange = { onTrackGain(tr.index, it) },
-                        valueRange = 0f..1.4f,
-                        modifier = Modifier.weight(1f).height(26.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = tr.accent,
-                            activeTrackColor = tr.accent,
-                            inactiveTrackColor = StudioColors.Panel,
-                        ),
-                    )
-                    LedBarHorizontal(
-                        level = tr.peak,
-                        label = "",
-                        modifier = Modifier.width(34.dp).height(12.dp),
+                    StudioPill(
+                        text = if (state.metronomeEnabled) "CLICK: ON" else "CLICK: OFF",
+                        selected = state.metronomeEnabled,
+                        accent = StudioColors.AccentAmber,
+                        onClick = onToggleMetronome,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LedBarHorizontal(level: Float, label: String, modifier: Modifier) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(StudioColors.Obsidian)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (label.isNotEmpty()) {
-            Text(label, color = StudioColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        }
-        Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            val clamped = level.coerceIn(0f, 1f)
-            val fillW = size.width * clamped
-            val barColor = when {
-                clamped > 0.88f -> StudioColors.MeterRed
-                clamped > 0.65f -> StudioColors.MeterYellow
-                else -> StudioColors.MeterGreen
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentCyan),
+            ) {
+                Text("DONE", color = StudioColors.Obsidian, fontWeight = FontWeight.Bold)
             }
-            drawRect(color = StudioColors.Panel, size = size)
-            if (fillW > 1f) {
-                drawRect(color = barColor, size = size.copy(width = fillW))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactChipButton(
-    text: String,
-    bg: Color,
-    onClick: () -> Unit,
-    fg: Color = StudioColors.TextPrimary,
-) {
-    Surface(
-        onClick = onClick,
-        color = bg,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, StudioColors.PanelBorder),
-    ) {
-        Text(
-            text = text,
-            color = fg,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        )
-    }
+        },
+    )
 }
 
 @Composable
@@ -650,7 +527,15 @@ private fun AudioSetupDialog(
         onDismissRequest = onDismiss,
         containerColor = StudioColors.Charcoal,
         title = {
-            Text("Audio I/O & USB-C Interface", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+            Column {
+                Text("Audio I/O & OTA Update", color = StudioColors.AccentCyan, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${state.sampleRate / 1000}kHz · ${state.framesPerBurst} burst · ${"%.1f".format(state.estimatedLatencyMs)}ms AAudio",
+                    color = if (state.engineRunning) StudioColors.AccentMint else StudioColors.AccentRed,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
         },
         text = {
             Column(
@@ -663,9 +548,9 @@ private fun AudioSetupDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) StudioColors.AccentCyan.copy(alpha = 0.22f) else StudioColors.Obsidian)
-                            .border(1.dp, if (sel) StudioColors.AccentCyan else StudioColors.PanelBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, if (sel) StudioColors.AccentCyan else StudioColors.PanelBorder, RoundedCornerShape(8.dp))
                             .clickable { onSelectInput(dev.id) }
                             .padding(8.dp),
                     ) {
@@ -676,11 +561,10 @@ private fun AudioSetupDialog(
                 Text("INPUT CHANNEL ROUTING", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     InputChannelMode.entries.forEach { mode ->
-                        val sel = mode == state.inputChannelMode
-                        CompactChipButton(
+                        StudioPill(
                             text = mode.label,
-                            bg = if (sel) StudioColors.AccentMint else StudioColors.Panel,
-                            fg = if (sel) StudioColors.Obsidian else StudioColors.TextPrimary,
+                            selected = mode == state.inputChannelMode,
+                            accent = StudioColors.AccentMint,
                             onClick = { onSelectChannelMode(mode) },
                         )
                     }
@@ -692,9 +576,9 @@ private fun AudioSetupDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) StudioColors.AccentMint.copy(alpha = 0.22f) else StudioColors.Obsidian)
-                            .border(1.dp, if (sel) StudioColors.AccentMint else StudioColors.PanelBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, if (sel) StudioColors.AccentMint else StudioColors.PanelBorder, RoundedCornerShape(8.dp))
                             .clickable { onSelectOutput(dev.id) }
                             .padding(8.dp),
                     ) {
