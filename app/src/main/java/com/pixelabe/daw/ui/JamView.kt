@@ -1,16 +1,13 @@
 package com.pixelabe.daw.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,11 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +42,11 @@ import com.pixelabe.daw.model.TrackUiState
 import com.pixelabe.daw.ui.theme.StudioColors
 import kotlin.math.roundToInt
 
+/**
+ * Ableton Note-inspired ultra-clean JAM Screen:
+ * Pure OLED black background, razor-thin live loop ribbon, borderless matte musical layers,
+ * minimal custom faders, and crisp tactile bottom transport.
+ */
 @Composable
 fun JamView(
     state: StudioUiState,
@@ -73,103 +71,100 @@ fun JamView(
     onStopAll: () -> Unit,
 ) {
     var expandedLayer by remember { mutableStateOf<Int?>(null) }
+    val activeAccent = state.tracks.getOrNull(state.activeLayerIndex)?.accent ?: StudioColors.AccentRed
 
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Clean Loop Length Bar (4 | 8 | 16 | 32 | FREE)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            listOf(4 to "4B", 8 to "8B", 16 to "16B", 32 to "32B", 0 to "FREE").forEach { (bars, lbl) ->
-                val selected = if (bars == 0) state.freeLength else (!state.freeLength && state.loopBars == bars)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) StudioColors.AccentCyan else StudioColors.Charcoal)
-                        .border(
-                            1.dp,
-                            if (selected) StudioColors.AccentCyan else StudioColors.PanelBorder,
-                            RoundedCornerShape(9.dp),
-                        )
-                        .clickable { onSelectLoopBars(bars) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = lbl,
-                        color = if (selected) StudioColors.Obsidian else StudioColors.TextPrimary,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
-            }
-        }
+        // 1. Razor-Thin Live Loop Ribbon + Calm Loop Length Strip
+        LoopProgressRibbon(
+            progress = if (state.playing) state.loopProgress else 0f,
+            bars = state.loopBars,
+            accent = activeAccent,
+            isRecording = state.recordingLayer >= 0,
+        )
 
-        // Secondary row: Count-in / Bar LCD + CAPTURE + Mode + UNDO
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val lcdText = when {
-                state.isCountIn -> "IN -${state.countInBeat}"
-                state.recordingLayer >= 0 -> "REC ${state.bar + 1}.${state.beat + 1}"
-                state.playing -> "BAR ${state.bar + 1}.${state.beat + 1}"
-                else -> "${state.countInBars}B COUNT"
+            // Subtle Loop Length Selector (4 · 8 · 16 · 32 · Free)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StudioColors.Charcoal)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf(4 to "4", 8 to "8", 16 to "16", 32 to "32", 0 to "Free").forEach { (bars, lbl) ->
+                    val selected = if (bars == 0) state.freeLength else (!state.freeLength && state.loopBars == bars)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) StudioColors.Panel else Color.Transparent)
+                            .clickable { onSelectLoopBars(bars) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (bars == 0) lbl else "${lbl}B",
+                            color = if (selected) StudioColors.TextPrimary else StudioColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
             }
-            val lcdColor = when {
-                state.isCountIn -> StudioColors.AccentAmber
-                state.recordingLayer >= 0 -> StudioColors.AccentRed
-                state.playing -> StudioColors.AccentMint
-                else -> StudioColors.TextMuted
-            }
-            Text(
-                text = lcdText,
-                color = lcdColor,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.ExtraBold,
-            )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            // Right: Beat LCD + Capture + Undo
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val lcdText = when {
+                    state.isCountIn -> "-${state.countInBeat}"
+                    state.playing -> "${state.bar + 1}.${state.beat + 1}"
+                    else -> "1.1"
+                }
+                Text(
+                    text = lcdText,
+                    color = when {
+                        state.isCountIn -> StudioColors.AccentAmber
+                        state.recordingLayer >= 0 -> StudioColors.AccentRed
+                        state.playing -> StudioColors.TextPrimary
+                        else -> StudioColors.TextMuted
+                    },
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                )
                 StudioPill(
-                    text = "✦ CAPTURE",
+                    text = "Capture",
                     selected = state.captureReady,
                     accent = StudioColors.AccentMint,
                     onClick = onCaptureRetrospective,
                 )
                 StudioPill(
-                    text = if (state.overdubMode) "DUB" else "NEW",
-                    selected = state.overdubMode,
-                    accent = StudioColors.AccentAmber,
-                    onClick = onToggleOverdubMode,
-                )
-                StudioPill(
-                    text = "UNDO",
+                    text = "Undo",
                     selected = state.canUndo,
-                    accent = StudioColors.AccentViolet,
+                    accent = StudioColors.TextPrimary,
                     onClick = { if (state.canUndo) onUndoRecording() },
                 )
             }
         }
 
-        // 2. Spacious Dynamic Layer Cards Stack
+        // 2. Clean Borderless Matte Musical Layer Stack
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val visibleLayers = state.tracks.take(state.selectedLayerCount)
-            visibleLayers.forEach { layer ->
-                JamLayerCard(
+            state.tracks.take(state.selectedLayerCount).forEach { layer ->
+                MinimalLayerCard(
                     layer = layer,
                     isArmed = state.activeLayerIndex == layer.index,
                     loopProgress = state.loopProgress,
@@ -192,165 +187,141 @@ fun JamView(
                 )
             }
 
+            // Quiet "+ Add Layer" flat matte button
             if (state.selectedLayerCount < 6) {
-                Surface(
-                    onClick = onAddLayer,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = StudioColors.Charcoal.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, StudioColors.PanelBorder),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioColors.Charcoal)
+                        .clickable { onAddLayer() }
+                        .padding(vertical = 15.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "+  ADD LAYER",
-                            color = StudioColors.AccentCyan,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.2.sp,
-                        )
-                    }
+                    Text(
+                        text = "+  Add Layer",
+                        color = StudioColors.TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
 
+            // Subtle active instrument badges
             if (state.drums.enabled || state.synth.enabled) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.drums.enabled) {
-                        StudioPill(
-                            text = "● ${state.drums.activeKit.label.uppercase()} DRUMS",
-                            selected = true,
-                            accent = Color(0xFFFF6B9D),
-                            onClick = { onOpenOverlay(JamOverlay.DRUMS_SYNTH) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        StudioPill("● ${state.drums.activeKit.label} Drums", false, StudioColors.AccentRed, { onOpenOverlay(JamOverlay.DRUMS_SYNTH) }, Modifier.weight(1f))
                     }
                     if (state.synth.enabled) {
-                        StudioPill(
-                            text = "● POLY SYNTH",
-                            selected = true,
-                            accent = StudioColors.AccentViolet,
-                            onClick = { onOpenOverlay(JamOverlay.DRUMS_SYNTH) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        StudioPill("● Poly Synth", false, StudioColors.AccentViolet, { onOpenOverlay(JamOverlay.DRUMS_SYNTH) }, Modifier.weight(1f))
                     }
                 }
             }
-
             Spacer(Modifier.height(4.dp))
         }
 
-        // 3. Quick Musical Tools Strip (GROOVE | DRUMS | FX | TUNER | SAVE)
+        // 3. Hairline Tool Bar (Groove · Drums · FX · Tuner · Save · Dub/New)
+        HorizontalDivider(color = StudioColors.PanelBorder, thickness = 0.5.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolStripButton(
-                title = "GROOVE",
-                subtitle = if (state.metronomeEnabled) state.clickStyle.label else "Off",
+            MinimalNavText(
+                label = if (state.metronomeEnabled) state.clickStyle.label.take(9) else "Groove",
                 active = state.metronomeEnabled,
                 accent = StudioColors.AccentAmber,
                 onClick = { onOpenOverlay(JamOverlay.GROOVE) },
-                modifier = Modifier.weight(1f),
             )
-            ToolStripButton(
-                title = "DRUMS",
-                subtitle = state.drums.activeKit.label,
+            MinimalNavText(
+                label = "Drums",
                 active = state.drums.enabled || state.synth.enabled,
-                accent = Color(0xFFFF6B9D),
+                accent = StudioColors.AccentRed,
                 onClick = { onOpenOverlay(JamOverlay.DRUMS_SYNTH) },
-                modifier = Modifier.weight(1f),
             )
-            val armedFxActive = state.tracks.getOrNull(state.activeLayerIndex)?.fx?.hasActiveFx() == true
-            ToolStripButton(
-                title = "FX",
-                subtitle = if (armedFxActive) "Active" else "Amp/OC2",
-                active = armedFxActive,
-                accent = StudioColors.AccentCyan,
+            val fxOn = state.tracks.getOrNull(state.activeLayerIndex)?.fx?.hasActiveFx() == true
+            MinimalNavText(
+                label = "FX",
+                active = fxOn,
+                accent = activeAccent,
                 onClick = { onOpenLayerFx(state.activeLayerIndex) },
-                modifier = Modifier.weight(0.9f),
             )
-            ToolStripButton(
-                title = "TUNER",
-                subtitle = "Guitar",
+            MinimalNavText(
+                label = "Tuner",
                 active = false,
                 accent = StudioColors.AccentMint,
                 onClick = { onOpenOverlay(JamOverlay.TUNER) },
-                modifier = Modifier.weight(0.85f),
             )
-            ToolStripButton(
-                title = "SAVE",
-                subtitle = "Disk",
+            MinimalNavText(
+                label = if (state.overdubMode) "Dub" else "New",
+                active = state.overdubMode,
+                accent = StudioColors.AccentAmber,
+                onClick = onToggleOverdubMode,
+            )
+            MinimalNavText(
+                label = "Save",
                 active = false,
-                accent = StudioColors.AccentViolet,
+                accent = StudioColors.TextPrimary,
                 onClick = { onOpenOverlay(JamOverlay.PROJECTS) },
-                modifier = Modifier.weight(0.75f),
             )
         }
 
-        // 4. Hero Transport Bar (◉ RECORD | ▶ PLAY | ■)
+        // 4. Clean Ableton Note Matte Bottom Transport
         val isRecActive = state.recordingLayer >= 0
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(StudioColors.Charcoal)
-                .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(16.dp))
-                .padding(8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
-                onClick = onHeroRecord,
-                modifier = Modifier.weight(1.45f).height(54.dp),
-                shape = RoundedCornerShape(13.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecActive) StudioColors.AccentAmber else StudioColors.AccentRed,
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1.45f)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isRecActive) StudioColors.AccentAmber else StudioColors.AccentRed)
+                    .clickable { onHeroRecord() },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = when {
-                        state.isCountIn -> "COUNT-IN..."
-                        isRecActive && state.freeLength -> "■ CLOSE LOOP"
-                        isRecActive -> "■ FINISH REC"
-                        else -> "◉  RECORD"
+                        state.isCountIn -> "Count-In -${state.countInBeat}"
+                        isRecActive && state.freeLength -> "■ Close Loop"
+                        isRecActive -> "■ Stop Rec"
+                        else -> "●  Record"
                     },
                     color = if (isRecActive) StudioColors.Obsidian else Color.White,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
 
-            Button(
-                onClick = onTogglePlay,
-                modifier = Modifier.weight(1f).height(54.dp),
-                shape = RoundedCornerShape(13.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.playing) StudioColors.AccentMint else StudioColors.Panel,
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (state.playing) StudioColors.TextPrimary else StudioColors.Panel)
+                    .clickable { onTogglePlay() },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (state.playing) "❚❚  PAUSE" else "▶  PLAY",
+                    text = if (state.playing) "❚❚  Pause" else "▶  Play",
                     color = if (state.playing) StudioColors.Obsidian else StudioColors.TextPrimary,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                 )
             }
 
-            Surface(
-                onClick = onStopAll,
-                modifier = Modifier.size(54.dp),
-                shape = RoundedCornerShape(13.dp),
-                color = StudioColors.Panel,
-                border = BorderStroke(1.dp, StudioColors.PanelBorder),
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioColors.Panel)
+                    .clickable { onStopAll() },
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("■", color = StudioColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                }
+                Text("■", color = StudioColors.TextPrimary, fontSize = 15.sp)
             }
         }
     }
@@ -358,7 +329,7 @@ fun JamView(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun JamLayerCard(
+private fun MinimalLayerCard(
     layer: TrackUiState,
     isArmed: Boolean,
     loopProgress: Float,
@@ -377,22 +348,34 @@ private fun JamLayerCard(
     onMonitor: () -> Unit,
     onOpenFx: () -> Unit,
 ) {
-    val borderColor = when {
-        layer.layerState == LayerState.RECORDING -> StudioColors.AccentRed
-        layer.layerState == LayerState.COUNT_IN -> StudioColors.AccentAmber
-        isArmed -> layer.accent
-        layer.layerState == LayerState.PLAYING -> layer.accent.copy(alpha = 0.55f)
-        else -> StudioColors.PanelBorder
-    }
-
-    StudioCard(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioColors.Charcoal)
             .clickable { onSelectLayer() },
-        borderColor = borderColor,
-        contentPadding = 14.dp,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Quiet 3dp left track accent bar (bright when armed/recording, subtle otherwise)
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(if (expanded) 238.dp else 132.dp)
+                .background(
+                    when {
+                        layer.layerState == LayerState.RECORDING -> StudioColors.AccentRed
+                        isArmed -> layer.accent
+                        else -> layer.accent.copy(alpha = 0.35f)
+                    }
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Clean Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -400,178 +383,133 @@ private fun JamLayerCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    layer.layerState == LayerState.RECORDING -> StudioColors.AccentRed
-                                    isArmed -> layer.accent
-                                    layer.layerState == LayerState.PLAYING -> StudioColors.AccentMint
-                                    else -> StudioColors.PanelBorder
-                                }
-                            ),
-                    )
                     Text(
-                        text = layer.name,
+                        text = layer.name.lowercase().replaceFirstChar { it.uppercase() }
+                            .replace("loop", "Loop").replace("layer", "Layer"),
                         color = if (layer.muted) StudioColors.TextMuted else StudioColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.7.sp,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     val tapeTag = buildString {
                         if (layer.speedMode == 0) append("½× ")
                         if (layer.speedMode == 2) append("2× ")
                         if (layer.reverse) append("REV ")
                     }.trim()
-                    val barsLabel = when {
-                        layer.layerState == LayerState.RECORDING -> "REC"
-                        layer.recordedBars > 0 -> "${layer.recordedBars}B" + if (tapeTag.isNotEmpty()) " · $tapeTag" else ""
-                        isArmed && defaultBars == 0 -> "FREE"
-                        isArmed -> "${defaultBars}B"
-                        else -> "EMPTY"
+                    val meta = when {
+                        layer.layerState == LayerState.RECORDING -> "Recording"
+                        layer.recordedBars > 0 -> "${layer.recordedBars} bars" + if (tapeTag.isNotEmpty()) " · $tapeTag" else ""
+                        isArmed && defaultBars == 0 -> "Free"
+                        isArmed -> "$defaultBars bars"
+                        else -> ""
                     }
-                    Text(
-                        text = barsLabel,
-                        color = if (tapeTag.isNotEmpty()) StudioColors.AccentViolet
-                        else if (layer.layerState == LayerState.RECORDING) StudioColors.AccentRed else StudioColors.TextMuted,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            color = if (layer.layerState == LayerState.RECORDING) StudioColors.AccentRed else StudioColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (layer.layerState == LayerState.PLAYING || layer.layerState == LayerState.STOPPED) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (layer.layerState == LayerState.PLAYING) StudioColors.AccentMint.copy(alpha = 0.2f)
-                                    else StudioColors.Panel
-                                )
-                                .border(
-                                    1.dp,
-                                    if (layer.layerState == LayerState.PLAYING) StudioColors.AccentMint else StudioColors.PanelBorder,
-                                    RoundedCornerShape(8.dp),
-                                )
-                                .clickable { onTogglePlay() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = if (layer.layerState == LayerState.PLAYING) "▶ ON" else "❚❚ OFF",
-                                color = if (layer.layerState == LayerState.PLAYING) StudioColors.AccentMint else StudioColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                    }
-
-                    val hasFx = layer.fx.hasActiveFx()
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (hasFx) StudioColors.AccentCyan.copy(alpha = 0.22f) else StudioColors.Panel)
-                            .border(1.dp, if (hasFx) StudioColors.AccentCyan else StudioColors.PanelBorder, RoundedCornerShape(8.dp))
-                            .clickable { onOpenFx() }
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    ) {
                         Text(
-                            text = "FX",
-                            color = if (hasFx) StudioColors.AccentCyan else StudioColors.TextPrimary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = if (layer.layerState == LayerState.PLAYING) "▶" else "❚❚",
+                            color = if (layer.layerState == LayerState.PLAYING) StudioColors.AccentMint else StudioColors.TextMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable { onTogglePlay() }.padding(horizontal = 4.dp),
                         )
                     }
-
-                    Box(
+                    Text(
+                        text = "FX",
+                        color = if (layer.fx.hasActiveFx()) layer.accent else StudioColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onToggleExpand() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    ) {
-                        Text(if (expanded) "▴" else "▾", color = StudioColors.TextMuted, fontSize = 14.sp)
-                    }
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(StudioColors.Panel)
+                            .clickable { onOpenFx() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                    Text(
+                        text = if (expanded) "▴" else "⋯",
+                        color = StudioColors.TextMuted,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable { onToggleExpand() }.padding(horizontal = 4.dp),
+                    )
                 }
             }
 
+            // Crisp Pure-Black Waveform Box
             WaveformCanvas(
                 peaks = if (layer.layerState == LayerState.EMPTY) emptyList() else layer.peaks,
                 accent = if (layer.layerState == LayerState.RECORDING) StudioColors.AccentRed else layer.accent,
                 playhead = if (layer.layerState == LayerState.PLAYING || layer.layerState == LayerState.RECORDING) loopProgress else null,
-                emptyHint = if (isArmed) "Noodle & tap ✦ CAPTURE · or press ◉ RECORD" else "Tap to arm this layer",
+                emptyHint = if (isArmed) "Play & tap Capture · or press ● Record" else "Tap to select",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(58.dp)
                     .combinedClickable(onClick = onSelectLayer, onLongClick = onClear),
             )
 
+            // Ultra-Slim Minimal Horizontal Volume Bar (replaces bulky Android slider!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("VOL", color = StudioColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Slider(
+                MinimalFader(
+                    label = "",
+                    valueText = "",
                     value = layer.gain,
+                    range = 0f..1.4f,
+                    accent = layer.accent,
                     onValueChange = onGainChange,
-                    valueRange = 0f..1.4f,
-                    modifier = Modifier.weight(1f).height(20.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = layer.accent,
-                        activeTrackColor = layer.accent,
-                        inactiveTrackColor = StudioColors.Panel,
-                    ),
+                    modifier = Modifier.weight(1f),
                 )
-                SlimLevelMeter(level = layer.peak, accent = layer.accent, modifier = Modifier.width(46.dp))
+                SlimLevelMeter(level = layer.peak, accent = layer.accent, modifier = Modifier.width(38.dp))
             }
 
-            // Expanded Drawer: Tape FX (½× / 1× / 2× / REV), Micro-Timing Nudge, and M/S/MON/CLEAR
+            // Collapsible Drawer: Tape FX + Nudge + M/S/MON/Clear
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    // Creative Tape Speed & Reverse Row
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioPill("½×", layer.speedMode == 0, StudioColors.AccentViolet, { onTapeMode(0, layer.reverse) }, Modifier.weight(1f))
-                        StudioPill("1×", layer.speedMode == 1, StudioColors.AccentCyan, { onTapeMode(1, layer.reverse) }, Modifier.weight(1f))
-                        StudioPill("2×", layer.speedMode == 2, StudioColors.AccentViolet, { onTapeMode(2, layer.reverse) }, Modifier.weight(1f))
-                        StudioPill("REV", layer.reverse, StudioColors.AccentAmber, { onTapeMode(layer.speedMode, !layer.reverse) }, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StudioPill("½×", layer.speedMode == 0, layer.accent, { onTapeMode(0, layer.reverse) }, Modifier.weight(1f))
+                        StudioPill("1×", layer.speedMode == 1, StudioColors.TextPrimary, { onTapeMode(1, layer.reverse) }, Modifier.weight(1f))
+                        StudioPill("2×", layer.speedMode == 2, layer.accent, { onTapeMode(2, layer.reverse) }, Modifier.weight(1f))
+                        StudioPill("Rev", layer.reverse, StudioColors.AccentAmber, { onTapeMode(layer.speedMode, !layer.reverse) }, Modifier.weight(1f))
                     }
-
-                    // Micro-Timing Latency Nudge Row (fixes slight rush/drag non-destructively!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        StudioPill("◀ -5ms", false, StudioColors.AccentCyan, { onNudgeDelta(-5f) }, Modifier.weight(1f))
+                        StudioPill("−5ms", false, StudioColors.TextPrimary, { onNudgeDelta(-5f) }, Modifier.weight(1f))
                         Text(
-                            text = "NUDGE %+dms".format(layer.nudgeMs.roundToInt()),
+                            text = "%+dms".format(layer.nudgeMs.roundToInt()),
                             color = StudioColors.TextMuted,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
                         )
-                        StudioPill("+5ms ▶", false, StudioColors.AccentCyan, { onNudgeDelta(5f) }, Modifier.weight(1f))
+                        StudioPill("+5ms", false, StudioColors.TextPrimary, { onNudgeDelta(5f) }, Modifier.weight(1f))
                     }
-
-                    // Mix Controls Row
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioPill("MUTE", layer.muted, StudioColors.AccentAmber, onMute, Modifier.weight(1f))
-                        StudioPill("SOLO", layer.solo, StudioColors.AccentViolet, onSolo, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StudioPill("Mute", layer.muted, StudioColors.AccentAmber, onMute, Modifier.weight(1f))
+                        StudioPill("Solo", layer.solo, StudioColors.AccentViolet, onSolo, Modifier.weight(1f))
                         StudioPill(
-                            text = if (speakerGuard) "MON 🔒" else "MON",
+                            text = if (speakerGuard) "Mon 🔒" else "Mon",
                             selected = layer.monitor && !speakerGuard,
                             accent = StudioColors.AccentMint,
                             onClick = onMonitor,
                             modifier = Modifier.weight(1f),
                         )
-                        StudioPill("CLEAR", false, StudioColors.AccentRed, onClear, Modifier.weight(1f))
+                        StudioPill("Clear", false, StudioColors.AccentRed, onClear, Modifier.weight(1f))
                     }
                 }
             }
@@ -580,35 +518,31 @@ private fun JamLayerCard(
 }
 
 @Composable
-private fun ToolStripButton(
-    title: String,
-    subtitle: String,
+private fun MinimalNavText(
+    label: String,
     active: Boolean,
     accent: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(if (active) accent.copy(alpha = 0.16f) else StudioColors.Charcoal)
-            .border(1.dp, if (active) accent else StudioColors.PanelBorder, RoundedCornerShape(11.dp))
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
             .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
-            text = title,
-            color = if (active) accent else StudioColors.TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.5.sp,
+            text = label,
+            color = if (active) StudioColors.TextPrimary else StudioColors.TextMuted,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
         )
-        Text(
-            text = subtitle,
-            color = StudioColors.TextMuted,
-            fontSize = 9.sp,
-            maxLines = 1,
+        Box(
+            modifier = Modifier
+                .size(width = 14.dp, height = 2.dp)
+                .clip(CircleShape)
+                .background(if (active) accent else Color.Transparent),
         )
     }
 }

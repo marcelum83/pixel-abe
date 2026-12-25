@@ -159,21 +159,18 @@ fun StudioScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Clean Top Header: JAM / ARRANGE | 120 · 4/4 | I/O
+        // 1. Minimal Ableton Note Pure-Black Header (no thick box borders!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(StudioColors.Charcoal)
-                .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StudioColors.Obsidian)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StudioColors.Charcoal)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -181,19 +178,19 @@ fun StudioScreen(
                     val sel = state.mode == m && state.activeOverlay == JamOverlay.NONE
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) StudioColors.AccentCyan else Color.Transparent)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (sel) StudioColors.Panel else Color.Transparent)
                             .clickable {
                                 onSetOverlay(JamOverlay.NONE)
                                 onSelectMode(m)
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 13.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = m.label,
-                            color = if (sel) StudioColors.Obsidian else StudioColors.TextPrimary,
+                            color = if (sel) StudioColors.TextPrimary else StudioColors.TextMuted,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                             letterSpacing = 0.8.sp,
                         )
                     }
@@ -202,38 +199,35 @@ fun StudioScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (state.activeOverlay == JamOverlay.GROOVE) StudioColors.AccentAmber else StudioColors.Panel)
-                        .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (state.activeOverlay == JamOverlay.GROOVE) StudioColors.Panel else StudioColors.Charcoal)
                         .clickable {
                             onSetOverlay(if (state.activeOverlay == JamOverlay.GROOVE) JamOverlay.NONE else JamOverlay.GROOVE)
                         }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = "${state.bpm.toInt()} · ${state.timeSig.label}",
-                        color = if (state.activeOverlay == JamOverlay.GROOVE) StudioColors.Obsidian
-                        else if (state.metronomeEnabled) StudioColors.AccentAmber else StudioColors.TextPrimary,
-                        fontSize = 11.sp,
+                        color = if (state.metronomeEnabled) StudioColors.TextPrimary else StudioColors.TextMuted,
+                        fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(StudioColors.Panel)
-                        .border(1.dp, StudioColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(StudioColors.Charcoal)
                         .clickable {
                             onRefreshDevices()
                             showAudioDialog = true
                         }
-                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
@@ -242,8 +236,8 @@ fun StudioScreen(
                         state.inputPeak > 0.08f -> StudioColors.AccentMint
                         else -> StudioColors.TextMuted
                     }
-                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                    Text("I/O", color = StudioColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                    Text("I/O", color = StudioColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -552,12 +546,12 @@ private fun OverlayFrame(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            StudioPill(backLabel, true, StudioColors.AccentCyan, onBack)
+            StudioPill(backLabel, false, StudioColors.TextPrimary, onBack)
             Text(
                 text = title,
-                color = StudioColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.ExtraBold,
+                color = StudioColors.TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.8.sp,
             )
         }
