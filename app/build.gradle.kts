@@ -13,8 +13,8 @@ android {
         applicationId = "com.pixelabe.daw"
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.1-note"
+        versionCode = 8
+        versionName = "0.5.2-note"
 
         val buildTs = (project.findProperty("pixelAbeBuildTs")?.toString()?.toLongOrNull())
             ?: (System.currentTimeMillis() / 1000L)

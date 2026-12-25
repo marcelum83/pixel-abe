@@ -821,10 +821,12 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         if (rl >= 0 && rl < kAudioLayers) {
             if (tick.countInFinished) {
                 beginLayerCapture(rl);
-            } else if (recWaitingForBoundary_.load(std::memory_order_acquire) && tick.barBoundary) {
+            } else if (recWaitingForBoundary_.load(std::memory_order_acquire) &&
+                       (tick.loopWrapped || (clock_.isFreeLength() && tick.barBoundary))) {
                 recWaitingForBoundary_.store(false, std::memory_order_release);
                 beginLayerCapture(rl);
             } else if (recManualStop_.exchange(false, std::memory_order_acq_rel)) {
+                recWaitingForBoundary_.store(false, std::memory_order_release);
                 if (layers_[rl].state.load(std::memory_order_relaxed) == static_cast<int32_t>(LayerState::Recording)) {
                     finalizeLayerRecording(rl, true);
                 } else {
@@ -965,8 +967,22 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     masterPeakL_.store(std::max(outPkL, masterPeakL_.load(std::memory_order_relaxed) * 0.85f), std::memory_order_relaxed);
     masterPeakR_.store(std::max(outPkR, masterPeakR_.load(std::memory_order_relaxed) * 0.85f), std::memory_order_relaxed);
     telemetryPlaying_.store(clock_.isPlaying(), std::memory_order_relaxed);
-    telemetryCountIn_.store(clock_.isCountIn(), std::memory_order_relaxed);
-    telemetryCountInBeat_.store(clock_.countInBeatRemaining(), std::memory_order_relaxed);
+    const bool waitingLoop = recWaitingForBoundary_.load(std::memory_order_relaxed);
+    if (clock_.isCountIn()) {
+        telemetryCountIn_.store(true, std::memory_order_relaxed);
+        telemetryCountInBeat_.store(clock_.countInBeatRemaining(), std::memory_order_relaxed);
+    } else if (waitingLoop && clock_.isPlaying()) {
+        const int64_t beatLen = std::max<int64_t>(1, clock_.samplesPerBeat());
+        const int64_t remSamples = clock_.isFreeLength()
+            ? (spb - (clock_.sampleInLoop() % spb))
+            : (clock_.samplesPerLoop() - clock_.sampleInLoop());
+        const int32_t beatsLeft = static_cast<int32_t>((remSamples + beatLen - 1) / beatLen);
+        telemetryCountIn_.store(true, std::memory_order_relaxed);
+        telemetryCountInBeat_.store(std::max(1, beatsLeft), std::memory_order_relaxed);
+    } else {
+        telemetryCountIn_.store(false, std::memory_order_relaxed);
+        telemetryCountInBeat_.store(0, std::memory_order_relaxed);
+    }
     telemetryBar_.store(clock_.currentBar(), std::memory_order_relaxed);
     telemetryBeat_.store(clock_.currentBeatInBar(), std::memory_order_relaxed);
 

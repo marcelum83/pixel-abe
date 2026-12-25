@@ -123,7 +123,9 @@ fun JamView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val bpb = state.timeSig.beatsPerBar.coerceAtLeast(1)
                 val lcdText = when {
+                    state.isCountIn && state.countInBeat > bpb -> "W ${(state.countInBeat + bpb - 1) / bpb}B"
                     state.isCountIn -> "-${state.countInBeat}"
                     state.playing -> "${state.bar + 1}.${state.beat + 1}"
                     else -> "1.1"
@@ -283,9 +285,11 @@ fun JamView(
                     .clickable { onHeroRecord() },
                 contentAlignment = Alignment.Center,
             ) {
+                val bpb = state.timeSig.beatsPerBar.coerceAtLeast(1)
                 Text(
                     text = when {
-                        state.isCountIn -> "Count-In -${state.countInBeat}"
+                        state.isCountIn && state.countInBeat > bpb -> "Wait · ${(state.countInBeat + bpb - 1) / bpb}B → Bar 1"
+                        state.isCountIn -> "Drop In  -${state.countInBeat}"
                         isRecActive && state.freeLength -> "■ Close Loop"
                         isRecActive -> "■ Stop Rec"
                         else -> "●  Record"
@@ -398,6 +402,7 @@ private fun MinimalLayerCard(
                         if (layer.reverse) append("REV ")
                     }.trim()
                     val meta = when {
+                        layer.layerState == LayerState.COUNT_IN -> "Queued · Bar 1"
                         layer.layerState == LayerState.RECORDING -> "Recording"
                         layer.recordedBars > 0 -> "${layer.recordedBars} bars" + if (tapeTag.isNotEmpty()) " · $tapeTag" else ""
                         isArmed && defaultBars == 0 -> "Free"
