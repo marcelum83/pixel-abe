@@ -754,7 +754,7 @@ class MainActivity : ComponentActivity() {
                         uiState.update { it.copy(otaBusy = false, otaStatus = "Up to date (${info.version} · ${info.buildDate})") }
                     } else {
                         uiState.update { it.copy(otaStatus = "Downloading ${info.version} (0%)...") }
-                        val dl = otaUpdater.downloadAndInstall(info, host) { pct ->
+                        val dl = otaUpdater.downloadAndInstall(info, otaUpdater.getServerHost()) { pct ->
                             uiState.update { it.copy(otaStatus = "Downloading ${info.version} ($pct%)...") }
                         }
                         dl.fold(

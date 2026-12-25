@@ -70,34 +70,42 @@ class OtaUpdater(private val context: Context) {
 
     suspend fun checkForUpdate(hostOverride: String? = null): Result<Pair<Boolean, OtaVersionInfo>> =
         withContext(Dispatchers.IO) {
-            val host = (hostOverride ?: getServerHost()).trim().removePrefix("http://").trimEnd('/')
-            saveServerHost(host)
-            try {
-                val conn = (URL("http://$host/version.json").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    requestMethod = "GET"
-                }
-                val code = conn.responseCode
-                if (code != 200) {
-                    return@withContext Result.failure(IllegalStateException("Server HTTP $code"))
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
+            val primary = (hostOverride ?: getServerHost()).trim().removePrefix("http://").trimEnd('/')
+            saveServerHost(primary)
+            val candidates = listOf(primary, "127.0.0.1:8081").distinct()
+            var lastErr: Exception? = null
+            for (host in candidates) {
+                try {
+                    val conn = (URL("http://$host/version.json").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        requestMethod = "GET"
+                    }
+                    val code = conn.responseCode
+                    if (code != 200) {
+                        conn.disconnect()
+                        lastErr = IllegalStateException("Server HTTP $code")
+                        continue
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    conn.disconnect()
 
-                val obj = JSONObject(body)
-                val info = OtaVersionInfo(
-                    version = obj.optString("version", "0.1.1"),
-                    buildTimestamp = obj.optLong("build_timestamp", 0L),
-                    buildDate = obj.optString("build_date", ""),
-                    apkFilename = obj.optString("apk_filename", "pixelabe-debug.apk"),
-                    changelog = obj.optString("changelog", ""),
-                )
-                val hasNewer = info.buildTimestamp > BuildConfig.BUILD_TIMESTAMP
-                Result.success(hasNewer to info)
-            } catch (e: Exception) {
-                Result.failure(e)
+                    val obj = JSONObject(body)
+                    val info = OtaVersionInfo(
+                        version = obj.optString("version", "0.5.0"),
+                        buildTimestamp = obj.optLong("build_timestamp", 0L),
+                        buildDate = obj.optString("build_date", ""),
+                        apkFilename = obj.optString("apk_filename", "pixelabe-debug.apk"),
+                        changelog = obj.optString("changelog", ""),
+                    )
+                    saveServerHost(host)
+                    val hasNewer = info.buildTimestamp > BuildConfig.BUILD_TIMESTAMP
+                    return@withContext Result.success(hasNewer to info)
+                } catch (e: Exception) {
+                    lastErr = e
+                }
             }
+            Result.failure(lastErr ?: IllegalStateException("OTA server unreachable"))
         }
 
     suspend fun downloadAndInstall(

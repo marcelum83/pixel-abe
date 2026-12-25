@@ -239,9 +239,12 @@ private:
     std::atomic<float> calibratedLatencyMs_{20.0f};
     int32_t calSampleCounter_ = 0;
     int32_t calPulseIndex_ = 0;
+    double calNoiseSum_ = 0.0;
+    int32_t calNoiseCount_ = 0;
     float calNoiseFloor_ = 0.0f;
     float calPeakInWindow_ = 0.0f;
     int32_t calPeakSample_ = -1;
+    std::array<float, 16000> calWindowBuf_{};
     std::array<int32_t, 3> calMeasuredSamples_{};
     int32_t calMeasuredCount_ = 0;
 

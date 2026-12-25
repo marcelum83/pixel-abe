@@ -242,53 +242,77 @@ void AudioEngine::startLatencyCalibration() {
     stopTransport();
     calSampleCounter_ = 0;
     calPulseIndex_ = 0;
+    calNoiseSum_ = 0.0;
+    calNoiseCount_ = 0;
     calNoiseFloor_ = 0.002f;
     calPeakInWindow_ = 0.0f;
     calPeakSample_ = -1;
     calMeasuredCount_ = 0;
+    calWindowBuf_.fill(0.0f);
     calState_.store(1, std::memory_order_release);
 }
 
 float AudioEngine::processCalibrationSample(float micIn) noexcept {
     const int32_t sr = sampleRate_.load(std::memory_order_relaxed);
-    const int32_t cycleLen = sr / 2;         // 500ms per ping
-    const int32_t pulseLen = sr / 200;       // 5ms crisp 2.2kHz chirp
-    const int32_t minLat = sr / 125;         // 8ms min round-trip
-    const int32_t maxLat = (sr * 300) / 1000;// 300ms max round-trip (covers Bluetooth too!)
+    const int32_t settleDelay = (sr * 300) / 1000; // 300ms after button tap so finger tap finishes
+    const int32_t noiseMeasureLen = (sr * 200) / 1000; // 200ms true ambient mean floor
+    const int32_t cycleLen = (sr * 550) / 1000;    // 550ms per ping
+    const int32_t pulseLen = (sr * 16) / 1000;     // 16ms loud 1.2kHz->3.2kHz chirp
+    const int32_t minLat = (sr * 6) / 1000;        // 6ms min round-trip
+    const int32_t maxLat = std::min<int32_t>(static_cast<int32_t>(calWindowBuf_.size()) - 1, (sr * 300) / 1000);
 
     const int32_t pos = calSampleCounter_;
-    float outPing = 0.0f;
+    const float boosted = std::fabs(micIn) * 3.0f;
 
-    // Measure ambient noise floor for first 100ms before Pulse 0
-    if (calPulseIndex_ == 0 && pos < sr / 10) {
-        calNoiseFloor_ = std::max(calNoiseFloor_, std::fabs(micIn));
+    // Wait for finger tap to settle, then measure true mean ambient noise floor
+    if (calPulseIndex_ == 0 && pos < settleDelay + noiseMeasureLen) {
+        if (pos >= settleDelay) {
+            calNoiseSum_ += boosted;
+            ++calNoiseCount_;
+        }
         ++calSampleCounter_;
+        if (calSampleCounter_ == settleDelay + noiseMeasureLen && calNoiseCount_ > 0) {
+            calNoiseFloor_ = static_cast<float>(calNoiseSum_ / static_cast<double>(calNoiseCount_));
+        }
         return 0.0f;
     }
 
-    const int32_t relPos = (calPulseIndex_ == 0) ? (pos - sr / 10) : pos;
+    const int32_t relPos = (calPulseIndex_ == 0) ? (pos - (settleDelay + noiseMeasureLen)) : pos;
+    float outPing = 0.0f;
 
-    // Emit crisp 5ms 2.2kHz ping
+    // Emit crisp 16ms swept chirp (1.2kHz -> 3.2kHz) at high volume
     if (relPos >= 0 && relPos < pulseLen) {
-        const float env = 1.0f - static_cast<float>(relPos) / static_cast<float>(pulseLen);
-        outPing = std::sin(2.0f * 3.14159265f * 2200.0f * static_cast<float>(relPos) / static_cast<float>(sr)) * env * 0.85f;
+        const float u = static_cast<float>(relPos) / static_cast<float>(pulseLen);
+        const float freq = 1200.0f + 2000.0f * u;
+        const float env = std::sin(3.14159265f * u); // smooth Hanning pulse
+        outPing = std::sin(2.0f * 3.14159265f * freq * static_cast<float>(relPos) / static_cast<float>(sr)) * env * 0.95f;
     }
 
-    // Listen for returning acoustic/loopback impulse peak in [minLat..maxLat]
-    if (relPos >= minLat && relPos <= maxLat) {
-        const float amp = std::fabs(micIn);
-        if (amp > calPeakInWindow_) {
-            calPeakInWindow_ = amp;
+    // Record returning envelope inside [0..maxLat]
+    if (relPos >= 0 && relPos <= maxLat) {
+        calWindowBuf_[static_cast<size_t>(relPos)] = boosted;
+        if (relPos >= minLat && boosted > calPeakInWindow_) {
+            calPeakInWindow_ = boosted;
             calPeakSample_ = relPos;
         }
     }
 
     ++calSampleCounter_;
     if (relPos >= cycleLen) {
-        // Accept measurement if return impulse stands clearly above ambient floor
-        if (calPeakSample_ > 0 && calPeakInWindow_ > std::max(0.025f, calNoiseFloor_ * 2.4f)) {
+        const float thresh = std::max(0.012f, calNoiseFloor_ * 2.2f);
+        LOGI("Cal ping %d: peak=%.4f floor=%.4f thresh=%.4f peakSample=%d",
+             calPulseIndex_, calPeakInWindow_, calNoiseFloor_, thresh, calPeakSample_);
+        if (calPeakSample_ >= minLat && calPeakInWindow_ > thresh) {
+            // Walk back from peak to find true onset (first sample crossing 45% of peak)
+            const float onsetLevel = calPeakInWindow_ * 0.45f;
+            int32_t onset = calPeakSample_;
+            for (int32_t k = calPeakSample_; k >= minLat && k >= calPeakSample_ - pulseLen; --k) {
+                if (calWindowBuf_[static_cast<size_t>(k)] >= onsetLevel) {
+                    onset = k;
+                }
+            }
             if (calMeasuredCount_ < 3) {
-                calMeasuredSamples_[calMeasuredCount_++] = calPeakSample_;
+                calMeasuredSamples_[calMeasuredCount_++] = onset;
             }
         }
         ++calPulseIndex_;
@@ -303,10 +327,10 @@ float AudioEngine::processCalibrationSample(float micIn) noexcept {
                 const float ms = (static_cast<float>(medianSamples) / static_cast<float>(sr)) * 1000.0f;
                 latencyCompSamples_.store(medianSamples, std::memory_order_relaxed);
                 calibratedLatencyMs_.store(ms, std::memory_order_relaxed);
-                calState_.store(2, std::memory_order_release); // Success
+                calState_.store(2, std::memory_order_release);
                 LOGI("Auto-calibrated round-trip latency: %.1f ms (%d samples)", ms, medianSamples);
             } else {
-                calState_.store(3, std::memory_order_release); // Failed (too quiet / headphones unplugged from mic)
+                calState_.store(3, std::memory_order_release);
             }
         }
     }
