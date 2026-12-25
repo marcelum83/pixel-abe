@@ -205,6 +205,26 @@ fun FxView(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioSliderRow(
+                        label = "OC-2 SUB BASS",
+                        valueText = "${(fx.octaveMix * 100).roundToInt()}%",
+                        value = fx.octaveMix,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentCyan,
+                        onValueChange = { onFxParam(trackIdx, 16, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StudioSliderRow(
+                        label = "NOISE GATE",
+                        valueText = "${(fx.noiseGate * 100).roundToInt()}%",
+                        value = fx.noiseGate,
+                        range = 0f..1f,
+                        accent = StudioColors.AccentAmber,
+                        onValueChange = { onFxParam(trackIdx, 15, it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 

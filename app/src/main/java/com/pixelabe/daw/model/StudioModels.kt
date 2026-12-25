@@ -12,12 +12,22 @@ enum class JamOverlay {
     GROOVE,
     DRUMS_SYNTH,
     FX,
+    TUNER,
     PROJECTS,
 }
 
 enum class PlayInstrument(val label: String) {
-    DRUMS("808 DRUMS"),
+    DRUMS("ABE DRUMS"),
     SYNTH("POLY SYNTH"),
+}
+
+enum class AbeDrumKit(val slug: String?, val label: String) {
+    SYNTH_808(null, "808 Synth"),
+    STUDIO_ACOUSTIC("Studio_Acoustic_Kit", "Acoustic"),
+    DUSTY_LOFI("Dusty_LoFi_Vinyl_Kit", "Lo-Fi Vinyl"),
+    ANALOG_808("Analog_808_Sub_Kit", "Analog Sub"),
+    NEON_CYBER("Neon_Meridian_Cyber_Kit", "Neon Cyber"),
+    INDUSTRIAL("Industrial_Glitch_Foley_Kit", "Glitch"),
 }
 
 enum class ClickStyleOption(val code: Int, val label: String) {
@@ -76,25 +86,37 @@ data class AudioDeviceOption(
     val isUsb: Boolean,
 )
 
+data class TunerUiState(
+    val detected: Boolean = false,
+    val freqHz: Float = 0f,
+    val midiNote: Int = -1,
+    val cents: Float = 0f,
+    val confidence: Float = 0f,
+)
+
 data class FxRackUiState(
     val eqLowDb: Float = 0f,         // 0
     val eqMidDb: Float = 0f,         // 1
     val eqHighDb: Float = 0f,        // 2
     val filterCutoff: Float = 1f,    // 3
     val filterReso: Float = 0.08f,   // 4
-    val ampMode: Int = 0,            // 5 (0=Off, 1=Clean, 2=Crunch, 3=Lead)
+    val ampMode: Int = 0,            // 5
     val drive: Float = 0f,           // 6
     val comp: Float = 0f,            // 7
     val chorusMix: Float = 0f,       // 8
     val phaserMix: Float = 0f,       // 9
     val delayMix: Float = 0f,        // 10
     val delayFeedback: Float = 0.35f,// 11
-    val delayDiv: Int = 1,           // 12 (0=1/8, 1=3/16, 2=1/4, 3=1/2)
+    val delayDiv: Int = 1,           // 12
     val reverbMix: Float = 0f,       // 13
     val reverbSize: Float = 0.55f,   // 14
+    val noiseGate: Float = 0f,       // 15
+    val octaveMix: Float = 0f,       // 16 (OC-2 Analog Sub-Bass!)
 ) {
     fun hasActiveFx(): Boolean =
         ampMode > 0 ||
+            noiseGate > 0.02f ||
+            octaveMix > 0.02f ||
             kotlin.math.abs(eqLowDb) > 0.3f ||
             kotlin.math.abs(eqMidDb) > 0.3f ||
             kotlin.math.abs(eqHighDb) > 0.3f ||
@@ -117,31 +139,35 @@ val BUILTIN_FX_PRESETS = listOf(
     FxPreset("Bypass", FxRackUiState()),
     FxPreset(
         "Clean Twin",
-        FxRackUiState(ampMode = 1, eqLowDb = 1.5f, eqHighDb = 2.0f, comp = 0.32f, reverbMix = 0.24f, reverbSize = 0.58f),
+        FxRackUiState(noiseGate = 0.18f, ampMode = 1, eqLowDb = 1.5f, eqHighDb = 2.0f, comp = 0.32f, reverbMix = 0.24f, reverbSize = 0.58f),
     ),
     FxPreset(
         "Warm Crunch",
-        FxRackUiState(ampMode = 2, drive = 0.30f, eqLowDb = 1.0f, eqMidDb = 2.5f, comp = 0.28f, reverbMix = 0.16f),
+        FxRackUiState(noiseGate = 0.28f, ampMode = 2, drive = 0.30f, eqLowDb = 1.0f, eqMidDb = 2.5f, comp = 0.28f, reverbMix = 0.16f),
     ),
     FxPreset(
         "Lead Stack",
-        FxRackUiState(ampMode = 3, drive = 0.55f, eqMidDb = 3.0f, eqHighDb = 1.5f, delayMix = 0.28f, delayFeedback = 0.42f, delayDiv = 1, reverbMix = 0.24f),
+        FxRackUiState(noiseGate = 0.36f, ampMode = 3, drive = 0.55f, eqMidDb = 3.0f, eqHighDb = 1.5f, delayMix = 0.28f, delayFeedback = 0.42f, delayDiv = 1, reverbMix = 0.24f),
+    ),
+    FxPreset(
+        "OC-2 Sub Bass",
+        FxRackUiState(noiseGate = 0.22f, octaveMix = 0.92f, eqLowDb = 5.0f, eqHighDb = -3.5f, comp = 0.52f, drive = 0.12f),
+    ),
+    FxPreset(
+        "Octave Fuzz",
+        FxRackUiState(noiseGate = 0.32f, octaveMix = 0.52f, ampMode = 2, drive = 0.65f, eqLowDb = 2.5f, reverbMix = 0.18f),
     ),
     FxPreset(
         "Dream Chorus",
-        FxRackUiState(ampMode = 1, chorusMix = 0.62f, delayMix = 0.30f, delayFeedback = 0.40f, delayDiv = 1, reverbMix = 0.38f, reverbSize = 0.72f),
+        FxRackUiState(noiseGate = 0.15f, ampMode = 1, chorusMix = 0.62f, delayMix = 0.30f, delayFeedback = 0.40f, delayDiv = 1, reverbMix = 0.38f, reverbSize = 0.72f),
     ),
     FxPreset(
         "Funk Phaser",
-        FxRackUiState(ampMode = 1, comp = 0.45f, phaserMix = 0.65f, eqHighDb = 2.0f),
+        FxRackUiState(noiseGate = 0.18f, ampMode = 1, comp = 0.45f, phaserMix = 0.65f, eqHighDb = 2.0f),
     ),
     FxPreset(
         "Ambient Wash",
         FxRackUiState(ampMode = 1, chorusMix = 0.40f, delayMix = 0.48f, delayFeedback = 0.58f, delayDiv = 2, reverbMix = 0.62f, reverbSize = 0.85f),
-    ),
-    FxPreset(
-        "Tight Bass",
-        FxRackUiState(eqLowDb = 4.5f, eqMidDb = -1.5f, eqHighDb = -2.0f, drive = 0.14f, comp = 0.55f),
     ),
 )
 
@@ -158,13 +184,17 @@ data class TrackUiState(
     val peak: Float = 0f,
     val layerState: LayerState = LayerState.EMPTY,
     val recordedBars: Int = 0,
+    val speedMode: Int = 1,          // 0=0.5x, 1=1x, 2=2x
+    val reverse: Boolean = false,
+    val nudgeMs: Float = 0f,         // -80..+80ms micro-timing offset
     val peaks: List<Float> = emptyList(),
     val fx: FxRackUiState = FxRackUiState(),
 )
 
 data class DrumUiState(
     val enabled: Boolean = false,
-    val patterns: List<List<Boolean>> = defaultDrumPattern(), // 6 pads x 16 steps
+    val activeKit: AbeDrumKit = AbeDrumKit.SYNTH_808,
+    val patterns: List<List<Boolean>> = defaultDrumPattern(),
     val customSampleNames: List<String?> = List(6) { null },
     val selectedPad: Int = 0,
 )
@@ -183,10 +213,10 @@ data class SynthUiState(
 
 data class ArrangeClipUi(
     val id: Long,
-    val trackIdx: Int,        // 0..5 audio layers, 6=Drums, 7=Synth
-    val startBar: Int,        // 0-indexed bar on song grid
-    val trimStartBars: Int,   // non-destructive offset inside original recording
-    val lengthBars: Int,      // non-destructive duration in bars
+    val trackIdx: Int,
+    val startBar: Int,
+    val trimStartBars: Int,
+    val lengthBars: Int,
     val gain: Float = 1f,
 )
 
@@ -200,10 +230,10 @@ data class StudioUiState(
     val mode: StudioMode = StudioMode.JAM,
     val activeOverlay: JamOverlay = JamOverlay.NONE,
     val playInstrument: PlayInstrument = PlayInstrument.DRUMS,
-    val selectedLayerCount: Int = 1,  // Starts clean with 1 guitar loop layer + "+ ADD LAYER"
-    val activeLayerIndex: Int = 0,    // Armed layer for bottom ◉ RECORD
+    val selectedLayerCount: Int = 1,
+    val activeLayerIndex: Int = 0,
     val selectedFxTrack: Int = 0,
-    val overdubMode: Boolean = false, // Replace vs Overdub when re-recording an occupied layer
+    val overdubMode: Boolean = false,
     // Engine & Transport
     val engineRunning: Boolean = false,
     val playing: Boolean = false,
@@ -214,17 +244,19 @@ data class StudioUiState(
     val step16: Int = 0,
     val loopProgress: Float = 0f,
     val bpm: Float = 120f,
-    val loopBars: Int = 8,            // Default 8-bar guitar loop
+    val loopBars: Int = 8,
     val freeLength: Boolean = false,
     val timeSig: TimeSignatureOption = TimeSignatureOption.FOUR_FOUR,
-    val countInBars: Int = 2,         // Default 2-bar count-in for guitarists
+    val countInBars: Int = 2,
     val metronomeEnabled: Boolean = true,
     val metronomeVolume: Float = 0.65f,
     val clickStyle: ClickStyleOption = ClickStyleOption.CLASSIC,
     val accentBeat1: Boolean = true,
     val swing: Float = 0f,
     val latencyCompMs: Float = 20f,
+    val calibrationState: Int = 0, // 0=Idle, 1=Measuring, 2=Success, 3=Failed
     val inputGain: Float = 2.2f,
+    val inputNoiseGate: Float = 0.15f,
     val sampleRate: Int = 48000,
     val framesPerBurst: Int = 96,
     val estimatedLatencyMs: Float = 0f,
@@ -232,7 +264,9 @@ data class StudioUiState(
     val masterPeakL: Float = 0f,
     val masterPeakR: Float = 0f,
     val canUndo: Boolean = false,
+    val captureReady: Boolean = false,
     val recordingLayer: Int = -1,
+    val tuner: TunerUiState = TunerUiState(),
     val speakerGuardActive: Boolean = true,
     val selectedInputId: Int = 0,
     val selectedOutputId: Int = 0,
@@ -244,7 +278,7 @@ data class StudioUiState(
     val drums: DrumUiState = DrumUiState(),
     val synth: SynthUiState = SynthUiState(),
     val customPresets: List<FxPreset> = emptyList(),
-    // Non-Destructive ARRANGE Timeline
+    // Non-Destructive ARRANGE
     val arrangeMode: Boolean = false,
     val arrangeBar: Int = 0,
     val arrangeProgress: Float = 0f,
@@ -254,7 +288,7 @@ data class StudioUiState(
     // Projects & OTA
     val projectName: String = "Guitar Jam 01",
     val savedProjects: List<ProjectSummary> = emptyList(),
-    val statusMessage: String = "Pick a tempo & tap ◉ RECORD (2-bar count-in → 8-bar auto-loop)",
+    val statusMessage: String = "Noodle over a groove & hit CAPTURE — or press ◉ RECORD",
     val otaServerHost: String = "192.168.1.137:8081",
     val otaStatus: String = "Idle",
     val otaBusy: Boolean = false,

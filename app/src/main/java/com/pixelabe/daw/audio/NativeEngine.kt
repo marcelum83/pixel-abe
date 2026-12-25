@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.pixelabe.daw.model.AbeDrumKit
 import com.pixelabe.daw.model.ArrangeClipUi
 import com.pixelabe.daw.model.AudioDeviceOption
 import com.pixelabe.daw.model.InputChannelMode
@@ -45,8 +46,10 @@ class NativeEngine {
     external fun nativeSetAccentFirstBeat(accent: Boolean)
     external fun nativeSetSwing(swing: Float)
     external fun nativeSetLatencyCompMs(ms: Float)
+    external fun nativeStartLatencyCalibration()
     external fun nativeSetMasterGain(gain: Float)
     external fun nativeSetInputGain(gain: Float)
+    external fun nativeSetInputNoiseGate(amount: Float)
 
     external fun nativeSetTrackGain(track: Int, gain: Float)
     external fun nativeSetTrackPan(track: Int, pan: Float)
@@ -55,13 +58,19 @@ class NativeEngine {
     external fun nativeSetTrackMonitor(track: Int, monitor: Boolean)
     external fun nativeSetTrackFx(track: Int, paramId: Int, value: Float)
 
-    // JAM Layers (0..5)
+    // JAM Layers (0..5), Retrospective CAPTURE, Tape FX & Micro-Nudge
     external fun nativeRecordLayer(layer: Int, overdub: Boolean)
+    external fun nativeCaptureRetrospective(layer: Int, bars: Int): Boolean
+    external fun nativeSetLayerTapeMode(layer: Int, speedMode: Int, reverse: Boolean)
+    external fun nativeSetLayerNudgeMs(layer: Int, ms: Float)
     external fun nativeToggleLayerPlay(layer: Int)
     external fun nativeClearLayer(layer: Int)
     external fun nativeUndoLastRecording(): Boolean
 
-    // Drums (Track 6)
+    // Chromatic Tuner
+    external fun nativePollTuner(): FloatArray
+
+    // ABE Drum Rack / 808 (Track 6)
     external fun nativeSetDrumEnabled(enabled: Boolean)
     external fun nativeSetDrumStep(pad: Int, step: Int, on: Boolean)
     external fun nativeTriggerDrumPad(pad: Int, velocity: Float)
@@ -95,7 +104,7 @@ class NativeEngine {
 
     // WAV Persistence & Offline Export
     external fun nativeSaveLayerWav(layer: Int, path: String): Boolean
-    external fun nativeLoadLayerWav(layer: Int, path: String, barsHint: Int): Boolean
+    external fun nativeLoadLayerWav(layer: Int, path: String, barsHint: Int, bpmHint: Float): Boolean
     external fun nativeExportMixdown(path: String, useArrange: Boolean, fallbackBars: Int): Boolean
     external fun nativeExportStem(trackIdx: Int, path: String, useArrange: Boolean, fallbackBars: Int): Boolean
 
@@ -106,6 +115,33 @@ class NativeEngine {
         val ln = IntArray(clips.size) { clips[it].lengthBars }
         val gn = FloatArray(clips.size) { clips[it].gain }
         nativeSetArrangeClips(tr, st, tm, ln, gn, totalBars)
+    }
+
+    /** Load one of the 5 bundled ABE Studio Drum Kits (or switch back to 808 Synth). */
+    fun loadAbeDrumKit(context: Context, kit: AbeDrumKit): Result<List<String?>> {
+        if (kit.slug == null) {
+            for (p in 0 until 6) nativeClearDrumPadSample(p)
+            return Result.success(List(6) { null })
+        }
+        return try {
+            val fileNames = listOf("0_kick.wav", "1_snare.wav", "2_chat.wav", "3_ohat.wav", "4_clap.wav", "5_perc.wav")
+            val kitCacheDir = File(context.cacheDir, "abe_kits/${kit.slug}").apply { mkdirs() }
+            val loadedLabels = MutableList<String?>(6) { null }
+            for (pad in 0 until 6) {
+                val dst = File(kitCacheDir, fileNames[pad])
+                if (!dst.exists() || dst.length() == 0L) {
+                    context.assets.open("kits/${kit.slug}/${fileNames[pad]}").use { inp ->
+                        dst.outputStream().use { out -> inp.copyTo(out) }
+                    }
+                }
+                if (nativeLoadDrumPadWav(pad, dst.absolutePath)) {
+                    loadedLabels[pad] = kit.label
+                }
+            }
+            Result.success(loadedLabels)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     fun importDrumPadWavFromUri(context: Context, pad: Int, uri: Uri): Result<String> {

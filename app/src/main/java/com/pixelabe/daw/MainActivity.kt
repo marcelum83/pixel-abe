@@ -13,12 +13,15 @@ import androidx.lifecycle.lifecycleScope
 import com.pixelabe.daw.audio.NativeEngine
 import com.pixelabe.daw.audio.OtaUpdater
 import com.pixelabe.daw.audio.ProjectStore
+import com.pixelabe.daw.model.AbeDrumKit
 import com.pixelabe.daw.model.ArrangeClipUi
 import com.pixelabe.daw.model.DRUM_PAD_NAMES
 import com.pixelabe.daw.model.FxRackUiState
+import com.pixelabe.daw.model.JamOverlay
 import com.pixelabe.daw.model.LayerState
 import com.pixelabe.daw.model.StudioMode
 import com.pixelabe.daw.model.StudioUiState
+import com.pixelabe.daw.model.TunerUiState
 import com.pixelabe.daw.ui.StudioScreen
 import com.pixelabe.daw.ui.theme.PixelAbeTheme
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +102,7 @@ class MainActivity : ComponentActivity() {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
 
-        // 30fps lock-free telemetry & waveform peak poll
+        // 30fps lock-free telemetry, peaks, and live chromatic tuner poll
         lifecycleScope.launch {
             while (isActive) {
                 pollEngineTelemetry()
@@ -114,10 +117,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     onSelectMode = { mode ->
                         if (mode == StudioMode.ARRANGE) {
-                            // Auto-populate arrangement clips on first visit from recorded JAM loops!
-                            if (uiState.value.arrangeClips.isEmpty()) {
-                                syncArrangeFromJam()
-                            }
+                            if (uiState.value.arrangeClips.isEmpty()) syncArrangeFromJam()
                             uiState.update {
                                 it.copy(
                                     mode = StudioMode.ARRANGE,
@@ -129,20 +129,20 @@ class MainActivity : ComponentActivity() {
                             uiState.update {
                                 it.copy(
                                     mode = StudioMode.JAM,
-                                    statusMessage = "JAM · Capture & layer loops without stopping",
+                                    statusMessage = "JAM · Noodle & hit ✦ CAPTURE or ◉ RECORD",
                                 )
                             }
                         }
                     },
                     onSetOverlay = { ov -> uiState.update { it.copy(activeOverlay = ov) } },
-                    // JAM Auto-Looping & Layers
+                    // JAM Auto-Looping, Retrospective CAPTURE, Tape FX & Micro-Nudge
                     onSelectLoopBars = { bars ->
                         engine.nativeSetLoopBars(bars)
                         uiState.update {
                             it.copy(
                                 freeLength = bars == 0,
                                 loopBars = if (bars > 0) bars else it.loopBars,
-                                statusMessage = if (bars == 0) "FREE length mode · tap ◉ again to close loop" else "Auto-loop length: $bars bars",
+                                statusMessage = if (bars == 0) "FREE length · tap ◉ again to close loop" else "Auto-loop length: $bars bars",
                             )
                         }
                     },
@@ -151,28 +151,55 @@ class MainActivity : ComponentActivity() {
                             val next = !it.overdubMode
                             it.copy(
                                 overdubMode = next,
-                                statusMessage = if (next) "OVERDUB mode · adds to existing loop (Undo kept)" else "REPLACE mode · fresh take (Undo kept)",
+                                statusMessage = if (next) "OVERDUB mode · stacks onto loop" else "REPLACE mode · fresh take (Undo kept)",
                             )
                         }
                     },
                     onUndoRecording = {
-                        val ok = engine.nativeUndoLastRecording()
-                        if (ok) {
-                            uiState.update { it.copy(statusMessage = "Undid last recording") }
+                        if (engine.nativeUndoLastRecording()) {
+                            uiState.update { it.copy(statusMessage = "Undid last take") }
+                        }
+                    },
+                    onCaptureRetrospective = {
+                        val s = uiState.value
+                        // If armed layer already has audio, auto-allocate next empty layer so nothing gets lost!
+                        var targetLayer = s.activeLayerIndex
+                        var nextCount = s.selectedLayerCount
+                        if (s.tracks[targetLayer].layerState != LayerState.EMPTY) {
+                            val emptyIdx = (0 until 6).firstOrNull { s.tracks[it].layerState == LayerState.EMPTY }
+                            if (emptyIdx != null) {
+                                targetLayer = emptyIdx
+                                nextCount = maxOf(nextCount, emptyIdx + 1)
+                            }
+                        }
+                        val bars = if (s.freeLength) 4 else s.loopBars.coerceAtMost(8)
+                        val ok = engine.nativeCaptureRetrospective(targetLayer, bars)
+                        uiState.update {
+                            if (ok) {
+                                it.copy(
+                                    selectedLayerCount = nextCount,
+                                    activeLayerIndex = targetLayer,
+                                    statusMessage = "✦ CAPTURED last $bars bars onto ${it.tracks[targetLayer].name} (beat-aligned!)",
+                                )
+                            } else {
+                                it.copy(statusMessage = "Press ▶ PLAY & noodle over the groove for at least 1 bar, then tap ✦ CAPTURE")
+                            }
                         }
                     },
                     onSelectActiveLayer = { idx ->
-                        uiState.update {
-                            it.copy(
-                                activeLayerIndex = idx,
-                                statusMessage = "Armed ${it.tracks[idx].name} · Tap ◉ RECORD",
-                            )
-                        }
+                        uiState.update { it.copy(activeLayerIndex = idx, statusMessage = "Armed ${it.tracks[idx].name}") }
                     },
                     onToggleLayerPlay = { idx -> engine.nativeToggleLayerPlay(idx) },
                     onClearLayer = { idx ->
                         engine.nativeClearLayer(idx)
-                        uiState.update { it.copy(statusMessage = "Cleared ${it.tracks[idx].name} (tap UNDO to restore)") }
+                        uiState.update { s ->
+                            s.copy(
+                                tracks = s.tracks.map {
+                                    if (it.index == idx) it.copy(speedMode = 1, reverse = false, nudgeMs = 0f) else it
+                                },
+                                statusMessage = "Cleared ${s.tracks[idx].name} (tap UNDO to restore)",
+                            )
+                        }
                     },
                     onAddLayer = {
                         uiState.update { s ->
@@ -181,7 +208,26 @@ class MainActivity : ComponentActivity() {
                             s.copy(
                                 selectedLayerCount = nextCount,
                                 activeLayerIndex = newIdx,
-                                statusMessage = "Added & armed ${s.tracks[newIdx].name} · Press ◉ RECORD",
+                                statusMessage = "Added & armed ${s.tracks[newIdx].name}",
+                            )
+                        }
+                    },
+                    onLayerTapeMode = { idx, spMode, rev ->
+                        engine.nativeSetLayerTapeMode(idx, spMode, rev)
+                        uiState.update { s ->
+                            s.copy(
+                                tracks = s.tracks.map { if (it.index == idx) it.copy(speedMode = spMode, reverse = rev) else it },
+                                statusMessage = "${s.tracks[idx].name}: ${when (spMode) { 0 -> "½× Half-Speed"; 2 -> "2× Double"; else -> "1×" }}${if (rev) " · REVERSE" else ""}",
+                            )
+                        }
+                    },
+                    onLayerNudgeDelta = { idx, deltaMs ->
+                        val nextMs = (state.tracks[idx].nudgeMs + deltaMs).coerceIn(-80f, 80f)
+                        engine.nativeSetLayerNudgeMs(idx, nextMs)
+                        uiState.update { s ->
+                            s.copy(
+                                tracks = s.tracks.map { if (it.index == idx) it.copy(nudgeMs = nextMs) else it },
+                                statusMessage = "${s.tracks[idx].name} timing nudge: %+.0f ms".format(nextMs),
                             )
                         }
                     },
@@ -199,7 +245,7 @@ class MainActivity : ComponentActivity() {
                     onBpmDelta = { delta ->
                         val next = (state.bpm + delta).coerceIn(40f, 220f)
                         engine.nativeSetBpm(next)
-                        uiState.update { it.copy(bpm = next) }
+                        uiState.update { it.copy(bpm = next, statusMessage = "Tempo: ${next.toInt()} BPM (pitch-preserving stretch active)") }
                     },
                     onTapTempo = ::handleTapTempo,
                     onSelectTimeSig = { ts ->
@@ -208,12 +254,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onSelectCountInBars = { bars ->
                         engine.nativeSetCountInBars(bars)
-                        uiState.update {
-                            it.copy(
-                                countInBars = bars,
-                                statusMessage = if (bars == 0) "Count-in OFF" else "Count-in: $bars bar(s)",
-                            )
-                        }
+                        uiState.update { it.copy(countInBars = bars) }
                     },
                     onToggleMetronome = {
                         val next = !state.metronomeEnabled
@@ -227,13 +268,7 @@ class MainActivity : ComponentActivity() {
                     onSelectClickStyle = { style ->
                         engine.nativeSetClickStyle(style.code)
                         if (!state.metronomeEnabled) engine.nativeSetMetronome(true)
-                        uiState.update {
-                            it.copy(
-                                clickStyle = style,
-                                metronomeEnabled = true,
-                                statusMessage = "Groove: ${style.label} (live)",
-                            )
-                        }
+                        uiState.update { it.copy(clickStyle = style, metronomeEnabled = true, statusMessage = "Groove: ${style.label}") }
                     },
                     onToggleAccentBeat1 = {
                         val next = !state.accentBeat1
@@ -279,19 +314,14 @@ class MainActivity : ComponentActivity() {
                         uiState.update { s ->
                             s.copy(
                                 tracks = s.tracks.map { if (it.index == trIdx) it.copy(fx = preset.fx) else it },
-                                statusMessage = "Loaded FX preset \"${preset.name}\" on ${s.tracks[trIdx].name}",
+                                statusMessage = "Loaded \"${preset.name}\" on ${s.tracks[trIdx].name}",
                             )
                         }
                     },
                     onSaveCustomPreset = { name, trIdx ->
                         val fx = uiState.value.tracks[trIdx].fx
                         val updated = projectStore.saveCustomPreset(name, fx)
-                        uiState.update {
-                            it.copy(
-                                customPresets = updated,
-                                statusMessage = "Saved FX preset \"$name\"",
-                            )
-                        }
+                        uiState.update { it.copy(customPresets = updated, statusMessage = "Saved FX preset \"$name\"") }
                     },
                     onResetFx = { trIdx ->
                         val clean = FxRackUiState()
@@ -303,8 +333,9 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     },
-                    // 808 Drums & Poly Synth
+                    // ABE Drum Kits & Poly Synth
                     onSelectInstrument = { inst -> uiState.update { it.copy(playInstrument = inst) } },
+                    onSelectAbeKit = ::loadAbeKit,
                     onToggleDrums = {
                         val next = !state.drums.enabled
                         engine.nativeSetDrumEnabled(next)
@@ -318,8 +349,7 @@ class MainActivity : ComponentActivity() {
                         if (next && !state.drums.enabled) engine.nativeSetDrumEnabled(true)
                         uiState.update { s ->
                             val updated = s.drums.patterns.mapIndexed { pIdx, steps ->
-                                if (pIdx != pad) steps
-                                else steps.mapIndexed { sIdx, v -> if (sIdx == st) next else v }
+                                if (pIdx != pad) steps else steps.mapIndexed { sIdx, v -> if (sIdx == st) next else v }
                             }
                             s.copy(drums = s.drums.copy(enabled = if (next) true else s.drums.enabled, patterns = updated))
                         }
@@ -393,7 +423,7 @@ class MainActivity : ComponentActivity() {
                         engine.nativeClearSynth()
                         uiState.update { prev -> prev.copy(synth = prev.synth.copy(seqNotes = List(16) { -1 })) }
                     },
-                    // Non-Destructive ARRANGE Timeline Editing
+                    // Non-Destructive ARRANGE
                     onSyncFromJam = ::syncArrangeFromJam,
                     onSetArrangeTotalBars = { bars ->
                         uiState.update { s ->
@@ -404,17 +434,9 @@ class MainActivity : ComponentActivity() {
                     onSelectClip = { id -> uiState.update { it.copy(selectedClipId = id) } },
                     onAddClipAt = { trackIdx, startBar ->
                         uiState.update { s ->
-                            val srcBars = if (trackIdx < 6 && s.tracks[trackIdx].recordedBars > 0) {
-                                s.tracks[trackIdx].recordedBars
-                            } else s.loopBars.coerceAtLeast(4)
+                            val srcBars = if (trackIdx < 6 && s.tracks[trackIdx].recordedBars > 0) s.tracks[trackIdx].recordedBars else s.loopBars.coerceAtLeast(4)
                             val clipLen = srcBars.coerceAtMost(s.arrangeTotalBars - startBar).coerceAtLeast(1)
-                            val newClip = ArrangeClipUi(
-                                id = nextClipId++,
-                                trackIdx = trackIdx,
-                                startBar = startBar,
-                                trimStartBars = 0,
-                                lengthBars = clipLen,
-                            )
+                            val newClip = ArrangeClipUi(nextClipId++, trackIdx, startBar, 0, clipLen)
                             val next = s.arrangeClips + newClip
                             engine.pushArrangeClips(next, s.arrangeTotalBars)
                             s.copy(arrangeClips = next, selectedClipId = newClip.id)
@@ -422,30 +444,20 @@ class MainActivity : ComponentActivity() {
                     },
                     onMoveClip = { id, delta ->
                         mutateArrangeClips { clips, total ->
-                            clips.map { c ->
-                                if (c.id != id) c
-                                else c.copy(startBar = (c.startBar + delta).coerceIn(0, (total - c.lengthBars).coerceAtLeast(0)))
-                            }
+                            clips.map { c -> if (c.id != id) c else c.copy(startBar = (c.startBar + delta).coerceIn(0, (total - c.lengthBars).coerceAtLeast(0))) }
                         }
                     },
                     onSplitClip = { id ->
                         uiState.update { s ->
                             val target = s.arrangeClips.firstOrNull { it.id == id } ?: return@update s
-                            if (target.lengthBars < 2) {
-                                return@update s.copy(statusMessage = "Clip must be at least 2 bars to split")
-                            }
+                            if (target.lengthBars < 2) return@update s.copy(statusMessage = "Clip must be at least 2 bars to split")
                             val leftLen = target.lengthBars / 2
                             val rightLen = target.lengthBars - leftLen
                             val left = target.copy(lengthBars = leftLen)
-                            val right = target.copy(
-                                id = nextClipId++,
-                                startBar = target.startBar + leftLen,
-                                trimStartBars = target.trimStartBars + leftLen,
-                                lengthBars = rightLen,
-                            )
+                            val right = target.copy(id = nextClipId++, startBar = target.startBar + leftLen, trimStartBars = target.trimStartBars + leftLen, lengthBars = rightLen)
                             val next = s.arrangeClips.flatMap { if (it.id == id) listOf(left, right) else listOf(it) }
                             engine.pushArrangeClips(next, s.arrangeTotalBars)
-                            s.copy(arrangeClips = next, selectedClipId = right.id, statusMessage = "Split into ${leftLen}B + ${rightLen}B snippets")
+                            s.copy(arrangeClips = next, selectedClipId = right.id)
                         }
                     },
                     onDuplicateClip = { id ->
@@ -456,15 +468,12 @@ class MainActivity : ComponentActivity() {
                             val dup = target.copy(id = nextClipId++, startBar = newStart, lengthBars = newLen)
                             val next = s.arrangeClips + dup
                             engine.pushArrangeClips(next, s.arrangeTotalBars)
-                            s.copy(arrangeClips = next, selectedClipId = dup.id, statusMessage = "Duplicated snippet")
+                            s.copy(arrangeClips = next, selectedClipId = dup.id)
                         }
                     },
                     onResizeClip = { id, delta ->
                         mutateArrangeClips { clips, total ->
-                            clips.map { c ->
-                                if (c.id != id) c
-                                else c.copy(lengthBars = (c.lengthBars + delta).coerceIn(1, (total - c.startBar).coerceAtLeast(1)))
-                            }
+                            clips.map { c -> if (c.id != id) c else c.copy(lengthBars = (c.lengthBars + delta).coerceIn(1, (total - c.startBar).coerceAtLeast(1))) }
                         }
                     },
                     onTrimClipStart = { id ->
@@ -482,34 +491,26 @@ class MainActivity : ComponentActivity() {
                         uiState.update { s ->
                             val next = s.arrangeClips.filterNot { it.id == id }
                             engine.pushArrangeClips(next, s.arrangeTotalBars)
-                            s.copy(
-                                arrangeClips = next,
-                                selectedClipId = null,
-                                statusMessage = "Removed snippet (original JAM recording preserved)",
-                            )
+                            s.copy(arrangeClips = next, selectedClipId = null)
                         }
                     },
                     onPlayArrange = {
                         val s = uiState.value
                         engine.pushArrangeClips(s.arrangeClips, s.arrangeTotalBars)
                         engine.nativeStartArrange(0)
-                        uiState.update { it.copy(statusMessage = "Playing Song Arrangement (${s.arrangeTotalBars} bars)") }
                     },
-                    onStopArrange = {
-                        engine.nativeStopTransport()
-                        uiState.update { it.copy(statusMessage = "Song stopped") }
-                    },
+                    onStopArrange = { engine.nativeStopTransport() },
                     // Projects & Export
                     onProjectNameChange = { name -> uiState.update { it.copy(projectName = name) } },
                     onSaveProject = ::saveCurrentProject,
                     onLoadProject = ::loadSavedProject,
                     onDeleteProject = { slug ->
                         projectStore.deleteProject(slug)
-                        uiState.update { it.copy(savedProjects = projectStore.listProjects(), statusMessage = "Deleted session") }
+                        uiState.update { it.copy(savedProjects = projectStore.listProjects()) }
                     },
                     onExportMixdown = ::exportMixdown,
                     onExportStems = ::exportStems,
-                    // Audio I/O & OTA
+                    // Audio I/O, Auto-Latency Calibrator, Noise Gate & OTA
                     onSelectInput = { devId ->
                         uiState.update { it.copy(selectedInputId = devId) }
                         bootAudioEngine()
@@ -526,9 +527,17 @@ class MainActivity : ComponentActivity() {
                         engine.nativeSetLatencyCompMs(ms)
                         uiState.update { it.copy(latencyCompMs = ms) }
                     },
+                    onStartLatencyCalibration = {
+                        engine.nativeStartLatencyCalibration()
+                        uiState.update { it.copy(calibrationState = 1, statusMessage = "Calibrating exact round-trip latency (3 pings)...") }
+                    },
                     onInputGainChange = { gain ->
                         engine.nativeSetInputGain(gain)
                         uiState.update { it.copy(inputGain = gain) }
+                    },
+                    onInputNoiseGateChange = { gate ->
+                        engine.nativeSetInputNoiseGate(gate)
+                        uiState.update { it.copy(inputNoiseGate = gate) }
                     },
                     onRefreshDevices = ::refreshDevices,
                     onOtaHostChange = { host ->
@@ -546,6 +555,24 @@ class MainActivity : ComponentActivity() {
         engine.nativeStop()
     }
 
+    private fun loadAbeKit(kit: AbeDrumKit) {
+        uiState.update { it.copy(statusMessage = "Loading ABE ${kit.label} kit...") }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = engine.loadAbeDrumKit(this@MainActivity, kit)
+            uiState.update { s ->
+                res.fold(
+                    onSuccess = { names ->
+                        s.copy(
+                            drums = s.drums.copy(activeKit = kit, customSampleNames = names),
+                            statusMessage = "Loaded ABE ${kit.label} kit!",
+                        )
+                    },
+                    onFailure = { err -> s.copy(statusMessage = "Kit load failed: ${err.message}") },
+                )
+            }
+        }
+    }
+
     private fun mutateArrangeClips(transform: (List<ArrangeClipUi>, Int) -> List<ArrangeClipUi>) {
         uiState.update { s ->
             val next = transform(s.arrangeClips, s.arrangeTotalBars)
@@ -561,7 +588,6 @@ class MainActivity : ComponentActivity() {
         s.tracks.forEach { tr ->
             if (tr.isAudioLayer && tr.layerState != LayerState.EMPTY) {
                 val len = tr.recordedBars.coerceAtLeast(4)
-                // Lay down 2 musical sections so the guitarist can immediately split, mute, or stagger entries!
                 var bar = 0
                 var reps = 0
                 while (bar < total && reps < 3) {
@@ -581,7 +607,7 @@ class MainActivity : ComponentActivity() {
             it.copy(
                 arrangeClips = generated,
                 selectedClipId = generated.firstOrNull()?.id,
-                statusMessage = if (generated.isEmpty()) "Record loops in JAM first, then tap ↻ FROM JAM" else "Built timeline from JAM layers (non-destructive)",
+                statusMessage = if (generated.isEmpty()) "Record loops in JAM first, then tap ↻ FROM JAM" else "Built timeline from JAM layers",
             )
         }
     }
@@ -609,6 +635,8 @@ class MainActivity : ComponentActivity() {
                             12 -> tr.fx.copy(delayDiv = value.toInt())
                             13 -> tr.fx.copy(reverbMix = value)
                             14 -> tr.fx.copy(reverbSize = value)
+                            15 -> tr.fx.copy(noiseGate = value)
+                            16 -> tr.fx.copy(octaveMix = value)
                             else -> tr.fx
                         }
                         tr.copy(fx = fx)
@@ -643,13 +671,14 @@ class MainActivity : ComponentActivity() {
         engine.nativeSetSwing(s.swing)
         engine.nativeSetLatencyCompMs(s.latencyCompMs)
         engine.nativeSetInputGain(s.inputGain)
+        engine.nativeSetInputNoiseGate(s.inputNoiseGate)
 
         uiState.update {
             it.copy(
                 engineRunning = ok,
                 speakerGuardActive = isSpeaker,
                 statusMessage = if (ok) {
-                    if (isSpeaker) "AAudio ready · Tap ◉ RECORD for 2-bar count-in → 8-bar auto-loop"
+                    if (isSpeaker) "AAudio ready · Noodle & tap ✦ CAPTURE or ◉ RECORD"
                     else "AAudio Pro ready · Headphones/USB-C active (Live Guitar MON unlocked)"
                 } else "Audio engine failed to start",
             )
@@ -678,10 +707,7 @@ class MainActivity : ComponentActivity() {
             val res = projectStore.saveProject(snapshot, engine)
             val list = projectStore.listProjects()
             uiState.update {
-                it.copy(
-                    savedProjects = list,
-                    statusMessage = res.fold({ it }, { err -> "Save failed: ${err.message}" }),
-                )
+                it.copy(savedProjects = list, statusMessage = res.fold({ it }, { err -> "Save failed: ${err.message}" }))
             }
         }
     }
@@ -691,9 +717,7 @@ class MainActivity : ComponentActivity() {
         uiState.update { it.copy(statusMessage = "Loading session...") }
         lifecycleScope.launch(Dispatchers.IO) {
             val res = projectStore.loadProject(slug, current, engine)
-            uiState.update { prev ->
-                res.fold({ it }, { err -> prev.copy(statusMessage = "Load failed: ${err.message}") })
-            }
+            uiState.update { prev -> res.fold({ it }, { err -> prev.copy(statusMessage = "Load failed: ${err.message}") }) }
         }
     }
 
@@ -703,9 +727,7 @@ class MainActivity : ComponentActivity() {
         uiState.update { it.copy(statusMessage = "Rendering stereo mixdown WAV...") }
         lifecycleScope.launch(Dispatchers.IO) {
             val res = engine.exportMixdownToMusic(this@MainActivity, useArrange, s.loopBars, s.projectName)
-            uiState.update {
-                it.copy(statusMessage = res.fold({ p -> "Exported: $p" }, { e -> "Export failed: ${e.message}" }))
-            }
+            uiState.update { it.copy(statusMessage = res.fold({ p -> "Exported: $p" }, { e -> "Export failed: ${e.message}" })) }
         }
     }
 
@@ -716,9 +738,7 @@ class MainActivity : ComponentActivity() {
         uiState.update { it.copy(statusMessage = "Rendering individual track stems...") }
         lifecycleScope.launch(Dispatchers.IO) {
             val res = engine.exportStemsToMusic(this@MainActivity, names, useArrange, s.loopBars, s.projectName)
-            uiState.update {
-                it.copy(statusMessage = res.fold({ m -> m }, { e -> "Stem export failed: ${e.message}" }))
-            }
+            uiState.update { it.copy(statusMessage = res.fold({ m -> m }, { e -> "Stem export failed: ${e.message}" })) }
         }
     }
 
@@ -749,15 +769,28 @@ class MainActivity : ComponentActivity() {
 
     private fun pollEngineTelemetry() {
         val raw = engine.nativePollTelemetry()
-        // 22 header + 8 track peaks + 6 layer states + 6 layer bars = 42 floats
-        if (raw.size < 42) return
+        // 25 header + 8 track peaks + 6 layer states + 6 layer bars = 45 floats
+        if (raw.size < 45) return
+
+        val tunerState = if (uiState.value.activeOverlay == JamOverlay.TUNER) {
+            val tr = engine.nativePollTuner()
+            if (tr.size >= 5) {
+                TunerUiState(
+                    detected = tr[0] > 0.5f,
+                    freqHz = tr[1],
+                    midiNote = tr[2].toInt(),
+                    cents = tr[3],
+                    confidence = tr[4],
+                )
+            } else uiState.value.tuner
+        } else uiState.value.tuner
 
         uiState.update { prev ->
             val updatedTracks = prev.tracks.mapIndexed { tIdx, tr ->
-                val peak = raw[22 + tIdx]
+                val peak = raw[25 + tIdx]
                 if (tIdx < 6) {
-                    val newState = LayerState.fromCode(raw[30 + tIdx].toInt())
-                    val newBars = raw[36 + tIdx].toInt()
+                    val newState = LayerState.fromCode(raw[33 + tIdx].toInt())
+                    val newBars = raw[39 + tIdx].toInt()
                     val needPeaks =
                         newState == LayerState.RECORDING ||
                             (newState != tr.layerState && newState != LayerState.EMPTY) ||
@@ -771,6 +804,15 @@ class MainActivity : ComponentActivity() {
                 } else {
                     tr.copy(peak = peak)
                 }
+            }
+
+            val calState = raw[23].toInt()
+            val calMs = raw[24]
+            val latMs = if (calState == 2 && prev.calibrationState == 1) calMs else prev.latencyCompMs
+            val calMsg = when {
+                calState == 2 && prev.calibrationState == 1 -> "✓ Auto-calibrated round-trip latency: ${"%.1f".format(calMs)} ms!"
+                calState == 3 && prev.calibrationState == 1 -> "Latency calibration too quiet — raise volume near mic & retry"
+                else -> prev.statusMessage
             }
 
             prev.copy(
@@ -796,6 +838,11 @@ class MainActivity : ComponentActivity() {
                 arrangeProgress = raw[19],
                 canUndo = raw[20] > 0.5f,
                 recordingLayer = raw[21].toInt(),
+                captureReady = raw[22] > 0.5f,
+                calibrationState = calState,
+                latencyCompMs = latMs,
+                tuner = tunerState,
+                statusMessage = calMsg,
                 tracks = updatedTracks,
             )
         }

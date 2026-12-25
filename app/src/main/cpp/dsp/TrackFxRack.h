@@ -26,6 +26,8 @@ namespace pixelabe {
  * 12: delayDiv (0=1/8, 1=3/16, 2=1/4, 3=1/2)
  * 13: reverbMix (0..0.85)
  * 14: reverbSize (0.1..0.92)
+ * 15: noiseGate (0..1)    -- Smooth Input/Track Noise Gate (silences room hiss & pickup hum)
+ * 16: octaveMix (0..1)    -- Boss OC-2 Analog Sub-Octave Bass Pedal (guitar -> bass!)
  */
 struct FxParams {
     std::atomic<float> eqLowDb{0.0f};
@@ -43,12 +45,15 @@ struct FxParams {
     std::atomic<int32_t> delayDiv{1};
     std::atomic<float> reverbMix{0.0f};
     std::atomic<float> reverbSize{0.55f};
+    std::atomic<float> noiseGate{0.0f};
+    std::atomic<float> octaveMix{0.0f};
 };
 
 /**
  * Lock-free stereo Guitar & Studio FX Rack:
- * Amp Sim (with Cab Filter) -> Overdrive/Distortion -> 3-Band EQ -> Resonant Filter ->
- * Compressor -> Stereo Chorus -> 4-Stage Stereo Phaser -> Tempo-Synced Ping-Pong Delay -> Stereo Reverb.
+ * Noise Gate -> OC-2 Sub-Octave Bass Pedal -> Amp Sim (w/ Cab Filter) -> Overdrive/Distortion ->
+ * 3-Band EQ -> Resonant Filter -> Compressor -> Stereo Chorus -> 4-Stage Phaser ->
+ * Tempo-Synced Ping-Pong Delay -> Stereo Reverb.
  * Zero allocations on the real-time audio callback thread.
  */
 class TrackFxRack {
@@ -57,19 +62,16 @@ public:
 
     void prepare(int32_t sampleRate) {
         sr_ = std::max(8000, sampleRate);
-        // 2s stereo delay
         delayBufLen_ = static_cast<size_t>(sr_ * 2);
         delayL_.assign(delayBufLen_, 0.0f);
         delayR_.assign(delayBufLen_, 0.0f);
         delayWrite_ = 0;
 
-        // 50ms stereo chorus ring buffer
         chorusBufLen_ = std::max<size_t>(512, static_cast<size_t>(sr_ * 0.055f));
         chorusL_.assign(chorusBufLen_, 0.0f);
         chorusR_.assign(chorusBufLen_, 0.0f);
         chorusWrite_ = 0;
 
-        // Schroeder/Freeverb-style 4 parallel combs + 2 allpasses per channel
         constexpr int kCombBase[4] = {1116, 1188, 1277, 1356};
         constexpr int kApBase[2] = {556, 441};
         const float scale = static_cast<float>(sr_) / 44100.0f;
@@ -96,6 +98,10 @@ public:
         highAlpha_ = 1.0f - std::exp(-2.0f * 3.14159265f * 3200.0f / static_cast<float>(sr_));
         cabLpAlpha_ = 1.0f - std::exp(-2.0f * 3.14159265f * 4100.0f / static_cast<float>(sr_));
         cabHpAlpha_ = 1.0f - std::exp(-2.0f * 3.14159265f * 85.0f / static_cast<float>(sr_));
+        octTrackAlpha_ = 1.0f - std::exp(-2.0f * 3.14159265f * 340.0f / static_cast<float>(sr_));
+        octOutAlpha_ = 1.0f - std::exp(-2.0f * 3.14159265f * 260.0f / static_cast<float>(sr_));
+        gateAtkAlpha_ = 1.0f - std::exp(-1.0f / (static_cast<float>(sr_) * 0.002f));
+        gateRelAlpha_ = 1.0f - std::exp(-1.0f / (static_cast<float>(sr_) * 0.065f));
         resetState();
     }
 
@@ -104,6 +110,11 @@ public:
         cabLpL_ = cabLpR_ = cabHpL_ = cabHpR_ = 0.0f;
         svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
         compEnv_ = 0.0f;
+        gateEnv_ = 0.0f;
+        gateGain_ = 1.0f;
+        octLp1_ = octLp2_ = octEnv_ = octOutLp1_ = octOutLp2_ = 0.0f;
+        octSchmitt_ = false;
+        octFlip_ = 1.0f;
         chorusLfo_ = 0.0f;
         phaserLfo_ = 0.0f;
         phaserFbL_ = phaserFbR_ = 0.0f;
@@ -141,21 +152,63 @@ public:
             case 12: params.delayDiv.store(std::clamp(static_cast<int32_t>(std::lround(value)), 0, 3), std::memory_order_relaxed); break;
             case 13: params.reverbMix.store(std::clamp(value, 0.0f, 0.85f), std::memory_order_relaxed); break;
             case 14: params.reverbSize.store(std::clamp(value, 0.1f, 0.92f), std::memory_order_relaxed); break;
+            case 15: params.noiseGate.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
+            case 16: params.octaveMix.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed); break;
             default: break;
         }
     }
 
     inline void processSample(float& l, float& r, float bpm) noexcept {
+        // 0. Smooth Noise Gate (before Amp/Drive so pickup hum & room noise vanish cleanly)
+        const float gateKnob = params.noiseGate.load(std::memory_order_relaxed);
+        if (gateKnob > 0.01f) {
+            const float lvl = std::max(std::fabs(l), std::fabs(r));
+            gateEnv_ += ((lvl > gateEnv_) ? gateAtkAlpha_ : gateRelAlpha_) * (lvl - gateEnv_);
+            const float thresh = 0.002f + gateKnob * gateKnob * 0.14f;
+            const float targetG = (gateEnv_ >= thresh) ? 1.0f : (gateEnv_ < thresh * 0.65f ? 0.0f : gateGain_);
+            gateGain_ += ((targetG > gateGain_) ? gateAtkAlpha_ : gateRelAlpha_) * (targetG - gateGain_);
+            l *= gateGain_;
+            r *= gateGain_;
+        }
+
+        // 0b. Boss OC-2 Analog Sub-Octave Bass Pedal (Guitar -> Fat Sub Bass!)
+        const float octMix = params.octaveMix.load(std::memory_order_relaxed);
+        if (octMix > 0.01f) {
+            const float mono = 0.5f * (l + r);
+            // 2-pole low-pass to isolate guitar fundamental for rock-solid octave tracking
+            octLp1_ += octTrackAlpha_ * (mono - octLp1_);
+            octLp2_ += octTrackAlpha_ * (octLp1_ - octLp2_);
+            // Envelope follower of fundamental
+            const float absM = std::fabs(mono);
+            octEnv_ += ((absM > octEnv_) ? 0.025f : 0.0015f) * (absM - octEnv_);
+            // Schmitt trigger + divide-by-2 flip-flop (true analog -1 octave square wave)
+            constexpr float kHyst = 0.004f;
+            if (!octSchmitt_ && octLp2_ > kHyst) {
+                octSchmitt_ = true;
+                octFlip_ = -octFlip_;
+            } else if (octSchmitt_ && octLp2_ < -kHyst) {
+                octSchmitt_ = false;
+            }
+            // Warm analog bass filter shapes square divider into woody round sub-bass
+            const float rawSub = octFlip_ * octEnv_ * 1.45f;
+            octOutLp1_ += octOutAlpha_ * (rawSub - octOutLp1_);
+            octOutLp2_ += octOutAlpha_ * (octOutLp1_ - octOutLp2_);
+            const float sub = std::tanh(octOutLp2_ * 1.35f);
+            // At 100% mix, turns guitar into pure solo bass; at 40-60%, thickens riff with octave below!
+            const float dryG = 1.0f - octMix * 0.85f;
+            const float wetG = octMix * 1.15f;
+            l = l * dryG + sub * wetG;
+            r = r * dryG + sub * wetG;
+        }
+
         // 1. Guitar Amp Simulation + Speaker Cabinet Filter
         const int amp = params.ampMode.load(std::memory_order_relaxed);
         if (amp > 0) {
             const float pre = (amp == 1) ? 2.1f : (amp == 2 ? 6.5f : 16.0f);
             const float bias = (amp == 1) ? 0.05f : (amp == 2 ? 0.14f : 0.22f);
             const float makeup = (amp == 1) ? 0.85f : (amp == 2 ? 0.68f : 0.56f);
-            // Asymmetric tube saturation
             l = (std::tanh((l + bias * 0.15f) * pre) - std::tanh(bias * 0.15f * pre)) * makeup;
             r = (std::tanh((r + bias * 0.15f) * pre) - std::tanh(bias * 0.15f * pre)) * makeup;
-            // Guitar 12" cabinet HP (85Hz) + warm LP (4.1kHz)
             cabHpL_ += cabHpAlpha_ * (l - cabHpL_);
             cabHpR_ += cabHpAlpha_ * (r - cabHpR_);
             l -= cabHpL_;
@@ -236,7 +289,7 @@ public:
             r *= gr * makeup;
         }
 
-        // 6. Stereo BBD Guitar Chorus (quadrature modulated 10-22ms delay)
+        // 6. Stereo BBD Guitar Chorus
         const float cMix = params.chorusMix.load(std::memory_order_relaxed);
         if (chorusBufLen_ > 0 && cMix > 0.01f) {
             chorusL_[chorusWrite_] = l;
@@ -370,11 +423,20 @@ private:
     int32_t sr_ = 48000;
     float lowAlpha_ = 0.028f, highAlpha_ = 0.34f;
     float cabLpAlpha_ = 0.42f, cabHpAlpha_ = 0.011f;
+    float octTrackAlpha_ = 0.044f, octOutAlpha_ = 0.034f;
+    float gateAtkAlpha_ = 0.01f, gateRelAlpha_ = 0.0003f;
+
     float lowStateL_ = 0.0f, lowStateR_ = 0.0f;
     float highStateL_ = 0.0f, highStateR_ = 0.0f;
     float cabLpL_ = 0.0f, cabLpR_ = 0.0f, cabHpL_ = 0.0f, cabHpR_ = 0.0f;
     float svfIc1L_ = 0.0f, svfIc2L_ = 0.0f, svfIc1R_ = 0.0f, svfIc2R_ = 0.0f;
     float compEnv_ = 0.0f;
+    float gateEnv_ = 0.0f, gateGain_ = 1.0f;
+
+    // OC-2 Sub-Octave state
+    float octLp1_ = 0.0f, octLp2_ = 0.0f, octEnv_ = 0.0f, octOutLp1_ = 0.0f, octOutLp2_ = 0.0f;
+    bool octSchmitt_ = false;
+    float octFlip_ = 1.0f;
 
     std::vector<float> chorusL_, chorusR_;
     size_t chorusBufLen_ = 0, chorusWrite_ = 0;

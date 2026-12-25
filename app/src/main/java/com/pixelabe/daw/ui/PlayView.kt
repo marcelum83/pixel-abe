@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import com.pixelabe.daw.model.AbeDrumKit
 import com.pixelabe.daw.model.DRUM_PAD_NAMES
 import com.pixelabe.daw.model.PlayInstrument
 import com.pixelabe.daw.model.StudioUiState
@@ -45,6 +47,7 @@ import com.pixelabe.daw.ui.theme.StudioColors
 fun PlayView(
     state: StudioUiState,
     onSelectInstrument: (PlayInstrument) -> Unit,
+    onSelectAbeKit: (AbeDrumKit) -> Unit,
     onToggleDrums: () -> Unit,
     onTriggerDrumPad: (Int) -> Unit,
     onSelectDrumPad: (Int) -> Unit,
@@ -104,6 +107,7 @@ fun PlayView(
         if (state.playInstrument == PlayInstrument.DRUMS) {
             DrumsWorkspace(
                 state = state,
+                onSelectAbeKit = onSelectAbeKit,
                 onToggleDrums = onToggleDrums,
                 onTriggerDrumPad = onTriggerDrumPad,
                 onSelectDrumPad = onSelectDrumPad,
@@ -132,6 +136,7 @@ fun PlayView(
 @Composable
 private fun DrumsWorkspace(
     state: StudioUiState,
+    onSelectAbeKit: (AbeDrumKit) -> Unit,
     onToggleDrums: () -> Unit,
     onTriggerDrumPad: (Int) -> Unit,
     onSelectDrumPad: (Int) -> Unit,
@@ -159,7 +164,7 @@ private fun DrumsWorkspace(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "808 PADS & WAV SAMPLER",
+                    text = "ABE DRUM RACK · ${state.drums.activeKit.label.uppercase()}",
                     color = StudioColors.TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -171,6 +176,23 @@ private fun DrumsWorkspace(
                     accent = accent,
                     onClick = onToggleDrums,
                 )
+            }
+
+            // 1-Tap ABE Studio Drum Kits (bundled from your desktop ABE/Ardour library!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AbeDrumKit.entries.forEach { kit ->
+                    StudioPill(
+                        text = kit.label,
+                        selected = state.drums.activeKit == kit,
+                        accent = accent,
+                        onClick = { onSelectAbeKit(kit) },
+                    )
+                }
             }
 
             for (row in 0 until 2) {

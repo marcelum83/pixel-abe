@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "dsp/GuitarTuner.h"
+#include "dsp/TimeStretchReader.h"
 #include "dsp/TrackFxRack.h"
 #include "engine/LockFreeQueue.h"
 #include "engine/TransportClock.h"
@@ -18,12 +20,13 @@
 
 namespace pixelabe {
 
-static constexpr int kAudioLayers = 6;     // Tracks 0..5: Jam Audio Layers (Guitar, Vocal, Bass, etc.)
-static constexpr int kDrumTrackIdx = 6;    // Track 6: 808/909 Drum Machine
+static constexpr int kAudioLayers = 6;     // Tracks 0..5: Jam Audio Layers
+static constexpr int kDrumTrackIdx = 6;    // Track 6: ABE Drum Rack / 808
 static constexpr int kSynthTrackIdx = 7;   // Track 7: 4-Voice Poly Synth
 static constexpr int kTotalTracks = 8;
 static constexpr int kWaveformBins = 72;
-static constexpr int32_t kMaxLayerSeconds = 72; // Supports up to 32 bars @ 110+ BPM or FREE jam
+static constexpr int32_t kMaxLayerSeconds = 72;
+static constexpr int32_t kCaptureRingSeconds = 40; // Retrospective CAPTURE buffer (up to 16+ bars)
 static constexpr int kMaxArrangeClips = 64;
 
 enum class LayerState : int32_t {
@@ -45,8 +48,13 @@ struct AudioLayer {
     std::vector<float> samples;
     std::atomic<int32_t> lengthFrames{0};
     std::atomic<int32_t> lengthBars{0};
+    std::atomic<float> recordedBpm{120.0f};
+    std::atomic<int32_t> speedMode{1};       // 0 = 0.5x, 1 = 1x, 2 = 2x
+    std::atomic<bool> reverse{false};
+    std::atomic<int32_t> nudgeSamples{0};    // Non-destructive micro-timing nudge (-80..+80ms)
     std::atomic<int32_t> state{static_cast<int32_t>(LayerState::Empty)};
     std::array<float, kWaveformBins> peaks{};
+    TimeStretchReader reader;
     int64_t recCursor = 0;
     int64_t targetRecFrames = 0;
     bool overdubActive = false;
@@ -64,10 +72,10 @@ struct TrackChannel {
 };
 
 struct ArrangeClip {
-    int32_t trackIdx = 0;      // 0..5 = Audio Layers, 6 = Drums, 7 = Synth
-    int32_t startBar = 0;      // 0-indexed bar on song timeline
-    int32_t trimStartBars = 0; // non-destructive start offset inside original layer
-    int32_t lengthBars = 4;    // non-destructive duration in bars
+    int32_t trackIdx = 0;
+    int32_t startBar = 0;
+    int32_t trimStartBars = 0;
+    int32_t lengthBars = 4;
     float gain = 1.0f;
 };
 
@@ -94,6 +102,9 @@ struct EngineTelemetry {
     float arrangeProgress = 0.0f;
     bool canUndo = false;
     int32_t recordingLayer = -1;
+    bool captureReady = false;
+    int32_t calibrationState = 0;      // 0=Idle, 1=Measuring, 2=Success, 3=Failed
+    float calibratedLatencyMs = 20.0f;
     std::array<float, kTotalTracks> trackPeaks{};
     std::array<int32_t, kAudioLayers> layerStates{};
     std::array<int32_t, kAudioLayers> layerBars{};
@@ -112,7 +123,7 @@ public:
     void setPlaying(bool play);
     void stopTransport();
     void setBpm(float bpm);
-    void setLoopBars(int bars); // 4, 8, 16, 32, or 0 for FREE
+    void setLoopBars(int bars);
     void setTimeSignature(int beatsPerBar);
     void setCountInBars(int bars);
     void setMetronome(bool enabled);
@@ -123,8 +134,12 @@ public:
     void setLatencyCompMs(float ms);
     void setMasterGain(float gain);
     void setInputGain(float gain);
+    void setInputNoiseGate(float amount);
 
-    // Track Mixing & Guitar/Studio FX Rack (tracks 0..7)
+    // Auto Round-Trip Latency Calibrator
+    void startLatencyCalibration();
+
+    // Track Mixing & Guitar/Studio FX Rack (tracks 0..7, params 0..16)
     void setTrackGain(int track, float gain);
     void setTrackPan(int track, float pan);
     void setTrackMute(int track, bool muted);
@@ -132,13 +147,19 @@ public:
     void setTrackMonitor(int track, bool monitor);
     void setTrackFxParam(int track, int paramId, float value);
 
-    // JAM Layer Recording / Auto-Looping / Undo (layers 0..5)
+    // JAM Layer Recording, Retrospective CAPTURE, Tape FX & Undo (layers 0..5)
     void recordLayer(int layerIdx, bool overdubMode);
+    bool captureRetrospective(int layerIdx, int barsToCapture);
+    void setLayerTapeMode(int layerIdx, int speedMode, bool reverse);
+    void setLayerNudgeMs(int layerIdx, float ms);
     void toggleLayerPlay(int layerIdx);
     void clearLayer(int layerIdx);
     bool undoLastRecording();
 
-    // Drum Machine (Track 6)
+    // Chromatic Tuner (UI thread polls at ~25Hz)
+    TunerReading pollTuner() const;
+
+    // ABE Drum Rack / 808 (Track 6)
     void setDrumEnabled(bool enabled);
     void setDrumStep(int pad, int step, bool active);
     void triggerDrumPad(int pad, float velocity);
@@ -165,7 +186,7 @@ public:
 
     // WAV Persistence & Offline Mixdown / Stem Export
     bool saveLayerWav(int layerIdx, const std::string& path) const;
-    bool loadLayerWav(int layerIdx, const std::string& path, int barsHint);
+    bool loadLayerWav(int layerIdx, const std::string& path, int barsHint, float bpmHint);
     bool exportMixdownWav(const std::string& path, bool useArrange, int fallbackBars) const;
     bool exportTrackStemWav(int trackIndex, const std::string& path, bool useArrange, int fallbackBars) const;
 
@@ -184,6 +205,7 @@ private:
     void beginLayerCapture(int layerIdx);
     void finalizeLayerRecording(int layerIdx, bool manualStop);
     void recomputePeaks(const std::vector<float>& samples, int32_t length, std::array<float, kWaveformBins>& outPeaks);
+    float processCalibrationSample(float micIn) noexcept;
     bool renderOfflineWav(const std::string& path, bool useArrange, int fallbackBars, int isolatedTrack) const;
     bool readMonoWavResampled(const std::string& path, std::vector<float>& outSamples, int32_t maxFrames) const;
     bool writeMonoWav(const std::string& path, const float* data, int32_t frames) const;
@@ -197,13 +219,36 @@ private:
     std::array<TrackChannel, kTotalTracks> tracks_;
     DrumEngine drums_;
     PolySynth synth_;
+    GuitarTuner tuner_;
 
-    // Single-level instant Undo buffer for JAM recording / overdub / clear
+    // Retrospective CAPTURE continuous RAM ring buffer
+    std::vector<float> captureRing_;
+    std::atomic<int64_t> captureWriteTotal_{0};
+    std::atomic<int64_t> captureClockTotal_{0};
+
+    // Single-level instant Undo buffer
     std::vector<float> undoSamples_;
     std::atomic<int32_t> undoLayerIdx_{-1};
     std::atomic<int32_t> undoLengthFrames_{0};
     std::atomic<int32_t> undoLengthBars_{0};
+    std::atomic<float> undoRecordedBpm_{120.0f};
     std::atomic<int32_t> undoPrevState_{0};
+
+    // Auto Round-Trip Latency Calibrator state (3 chirp pings)
+    std::atomic<int32_t> calState_{0}; // 0=Idle, 1=Running, 2=Success, 3=Failed
+    std::atomic<float> calibratedLatencyMs_{20.0f};
+    int32_t calSampleCounter_ = 0;
+    int32_t calPulseIndex_ = 0;
+    float calNoiseFloor_ = 0.0f;
+    float calPeakInWindow_ = 0.0f;
+    int32_t calPeakSample_ = -1;
+    std::array<int32_t, 3> calMeasuredSamples_{};
+    int32_t calMeasuredCount_ = 0;
+
+    // Global Input Noise Gate state
+    std::atomic<float> inputNoiseGate_{0.0f};
+    float inGateEnv_ = 0.0f;
+    float inGateGain_ = 1.0f;
 
     // Double-buffered Non-Destructive Arrange Timeline
     std::array<std::array<ArrangeClip, kMaxArrangeClips>, 2> arrangeClips_{};
