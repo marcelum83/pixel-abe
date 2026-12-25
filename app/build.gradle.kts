@@ -13,8 +13,12 @@ android {
         applicationId = "com.pixelabe.daw"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 2
+        versionName = "0.1.1-ota"
+
+        val buildTs = (project.findProperty("pixelAbeBuildTs")?.toString()?.toLongOrNull())
+            ?: (System.currentTimeMillis() / 1000L)
+        buildConfigField("long", "BUILD_TIMESTAMP", "${buildTs}L")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -49,6 +53,7 @@ android {
     buildFeatures {
         compose = true
         prefab = true
+        buildConfig = true
     }
 
     externalNativeBuild {

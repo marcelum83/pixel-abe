@@ -66,6 +66,11 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetMasterGain(JNIEnv*, jobject, j
 }
 
 JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetInputGain(JNIEnv*, jobject, jfloat gain) {
+    engine().setInputGain(gain);
+}
+
+JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTrackGain(JNIEnv*, jobject, jint track, jfloat gain) {
     engine().setTrackGain(track, gain);
 }

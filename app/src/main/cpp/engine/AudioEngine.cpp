@@ -107,7 +107,7 @@ bool AudioEngine::start(
         ->setFormat(oboe::AudioFormat::Float)
         ->setSampleRate(sr)
         ->setChannelCount(reqInChannels)
-        ->setInputPreset(oboe::InputPreset::Unprocessed);
+        ->setInputPreset(oboe::InputPreset::VoicePerformance);
     if (inputDeviceId > 0) {
         inBuilder.setDeviceId(inputDeviceId);
     }
@@ -212,6 +212,7 @@ void AudioEngine::setBpm(float bpm) { clock_.setBpm(bpm); }
 void AudioEngine::setLoopBars(int bars) { clock_.setLoopBars(bars); }
 void AudioEngine::setMetronome(bool enabled) { clock_.setMetronome(enabled); }
 void AudioEngine::setMasterGain(float gain) { masterGain_.store(std::clamp(gain, 0.0f, 1.5f)); }
+void AudioEngine::setInputGain(float gain) { inputGain_.store(std::clamp(gain, 0.25f, 6.0f)); }
 
 void AudioEngine::setLatencyCompMs(float ms) {
     const float clamped = std::clamp(ms, 0.0f, 200.0f);
@@ -386,6 +387,7 @@ void AudioEngine::drainInputStream(int32_t numFrames) {
 
     const int32_t got = res.value();
     const auto mode = static_cast<InputChannelMode>(inputChannelMode_.load());
+    const float inGain = inputGain_.load();
     float peak = 0.0f;
 
     for (int32_t i = 0; i < got; ++i) {
@@ -403,6 +405,7 @@ void AudioEngine::drainInputStream(int32_t numFrames) {
                 s = l;
             }
         }
+        s = softLimit(s * inGain);
         monoScratch_[i] = s;
         peak = std::max(peak, std::fabs(s));
     }

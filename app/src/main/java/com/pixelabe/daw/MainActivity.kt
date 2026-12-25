@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.pixelabe.daw.audio.NativeEngine
+import com.pixelabe.daw.audio.OtaUpdater
 import com.pixelabe.daw.model.ClipState
 import com.pixelabe.daw.model.InputChannelMode
 import com.pixelabe.daw.model.StudioUiState
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private val engine = NativeEngine()
+    private lateinit var otaUpdater: OtaUpdater
     private val uiState = MutableStateFlow(StudioUiState())
     private val tapTimes = ArrayDeque<Long>()
 
@@ -43,6 +45,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        otaUpdater = OtaUpdater(this)
+        uiState.update { it.copy(otaServerHost = otaUpdater.getServerHost()) }
+        lifecycleScope.launch {
+            val found = otaUpdater.discoverLanServer()
+            if (found != null) {
+                uiState.update { it.copy(otaServerHost = found, otaStatus = "Auto-found: $found") }
+            }
+        }
 
         refreshDevices()
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
@@ -156,8 +167,17 @@ class MainActivity : ComponentActivity() {
                         engine.nativeSetLatencyCompMs(ms)
                         uiState.update { it.copy(latencyCompMs = ms) }
                     },
+                    onInputGainChange = { gain ->
+                        engine.nativeSetInputGain(gain)
+                        uiState.update { it.copy(inputGain = gain) }
+                    },
                     onRefreshDevices = ::refreshDevices,
                     onExportWav = ::exportMixdown,
+                    onOtaHostChange = { host ->
+                        otaUpdater.saveServerHost(host)
+                        uiState.update { it.copy(otaServerHost = host) }
+                    },
+                    onCheckOtaUpdate = ::runOtaUpdateCheck,
                 )
             }
         }
@@ -186,6 +206,7 @@ class MainActivity : ComponentActivity() {
         engine.nativeSetLoopBars(s.loopBars)
         engine.nativeSetMetronome(s.metronomeEnabled)
         engine.nativeSetLatencyCompMs(s.latencyCompMs)
+        engine.nativeSetInputGain(s.inputGain)
         uiState.update {
             it.copy(
                 engineRunning = ok,
@@ -214,6 +235,46 @@ class MainActivity : ComponentActivity() {
                 engine.nativeSetBpm(bpm)
                 uiState.update { it.copy(bpm = bpm, statusMessage = "Tap Tempo: ${bpm.toInt()} BPM") }
             }
+        }
+    }
+
+    private fun runOtaUpdateCheck() {
+        val host = uiState.value.otaServerHost.trim()
+        uiState.update { it.copy(otaBusy = true, otaStatus = "Checking $host...") }
+        lifecycleScope.launch {
+            val check = otaUpdater.checkForUpdate(host)
+            check.fold(
+                onFailure = { err ->
+                    uiState.update {
+                        it.copy(otaBusy = false, otaStatus = "Unreachable: ${err.message}")
+                    }
+                },
+                onSuccess = { (hasNewer, info) ->
+                    if (!hasNewer) {
+                        uiState.update {
+                            it.copy(
+                                otaBusy = false,
+                                otaStatus = "Up to date (${info.version} · ${info.buildDate})",
+                            )
+                        }
+                    } else {
+                        uiState.update {
+                            it.copy(otaStatus = "Downloading ${info.version} (0%)...")
+                        }
+                        val dl = otaUpdater.downloadAndInstall(info, host) { pct ->
+                            uiState.update { it.copy(otaStatus = "Downloading ${info.version} ($pct%)...") }
+                        }
+                        dl.fold(
+                            onSuccess = { msg ->
+                                uiState.update { it.copy(otaBusy = false, otaStatus = msg) }
+                            },
+                            onFailure = { err ->
+                                uiState.update { it.copy(otaBusy = false, otaStatus = "DL err: ${err.message}") }
+                            },
+                        )
+                    }
+                },
+            )
         }
     }
 

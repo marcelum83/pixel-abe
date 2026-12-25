@@ -100,6 +100,7 @@ public:
     void setMetronome(bool enabled);
     void setLatencyCompMs(float ms);
     void setMasterGain(float gain);
+    void setInputGain(float gain);
 
     // Track controls
     void setTrackGain(int track, float gain);
@@ -152,6 +153,7 @@ private:
     std::atomic<bool> outputIsSpeaker_{true};
     std::atomic<int32_t> inputChannelMode_{static_cast<int32_t>(InputChannelMode::MonoLeft)};
     std::atomic<float> masterGain_{0.9f};
+    std::atomic<float> inputGain_{2.0f};
     std::atomic<int32_t> latencyCompSamples_{0};
 
     // Pending single-slot recording state (owned by audio thread, requested via atomics)

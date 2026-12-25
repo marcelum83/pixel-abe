@@ -61,6 +61,7 @@ data class StudioUiState(
     val loopBars: Int = 4,
     val metronomeEnabled: Boolean = true,
     val latencyCompMs: Float = 20f,
+    val inputGain: Float = 2.0f,
     val masterGain: Float = 0.9f,
     val sampleRate: Int = 48000,
     val framesPerBurst: Int = 192,
@@ -77,6 +78,9 @@ data class StudioUiState(
     val visibleTrackCount: Int = 4,
     val tracks: List<TrackUiState> = defaultTracks(),
     val statusMessage: String = "Tap any empty slot to record (4-beat count-in)",
+    val otaServerHost: String = "192.168.1.137:8081",
+    val otaStatus: String = "Idle",
+    val otaBusy: Boolean = false,
 )
 
 fun defaultTracks(): List<TrackUiState> {

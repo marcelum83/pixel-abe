@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -77,8 +78,11 @@ fun StudioScreen(
     onSelectOutput: (Int) -> Unit,
     onSelectChannelMode: (InputChannelMode) -> Unit,
     onLatencyCompChange: (Float) -> Unit,
+    onInputGainChange: (Float) -> Unit,
     onRefreshDevices: () -> Unit,
     onExportWav: () -> Unit,
+    onOtaHostChange: (String) -> Unit,
+    onCheckOtaUpdate: () -> Unit,
 ) {
     var showAudioDialog by remember { mutableStateOf(false) }
 
@@ -200,6 +204,9 @@ fun StudioScreen(
             onSelectOutput = onSelectOutput,
             onSelectChannelMode = onSelectChannelMode,
             onLatencyCompChange = onLatencyCompChange,
+            onInputGainChange = onInputGainChange,
+            onOtaHostChange = onOtaHostChange,
+            onCheckOtaUpdate = onCheckOtaUpdate,
         )
     }
 }
@@ -635,6 +642,9 @@ private fun AudioSetupDialog(
     onSelectOutput: (Int) -> Unit,
     onSelectChannelMode: (InputChannelMode) -> Unit,
     onLatencyCompChange: (Float) -> Unit,
+    onInputGainChange: (Float) -> Unit,
+    onOtaHostChange: (String) -> Unit,
+    onCheckOtaUpdate: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -693,6 +703,18 @@ private fun AudioSetupDialog(
                 }
 
                 Text(
+                    "INPUT GAIN BOOST: ${"%.1f".format(state.inputGain)}x",
+                    color = StudioColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Slider(
+                    value = state.inputGain,
+                    onValueChange = onInputGainChange,
+                    valueRange = 0.5f..6.0f,
+                )
+
+                Text(
                     "OVERDUB LATENCY TRIM: ${state.latencyCompMs.toInt()} ms",
                     color = StudioColors.TextMuted,
                     fontSize = 11.sp,
@@ -703,6 +725,45 @@ private fun AudioSetupDialog(
                     onValueChange = onLatencyCompChange,
                     valueRange = 0f..150f,
                 )
+
+                Text(
+                    "IN-APP OTA UPDATE SERVER (Wi-Fi / USB)",
+                    color = StudioColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                OutlinedTextField(
+                    value = state.otaServerHost,
+                    onValueChange = onOtaHostChange,
+                    singleLine = true,
+                    label = { Text("Host:Port (e.g. 192.168.1.137:8081)", fontSize = 11.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onCheckOtaUpdate,
+                        enabled = !state.otaBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioColors.AccentMint),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            if (state.otaBusy) "WORKING..." else "CHECK / UPDATE",
+                            color = StudioColors.Obsidian,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = state.otaStatus,
+                        color = StudioColors.TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         },
         confirmButton = {

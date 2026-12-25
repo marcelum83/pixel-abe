@@ -37,6 +37,7 @@ class NativeEngine {
     external fun nativeSetMetronome(enabled: Boolean)
     external fun nativeSetLatencyCompMs(ms: Float)
     external fun nativeSetMasterGain(gain: Float)
+    external fun nativeSetInputGain(gain: Float)
 
     external fun nativeSetTrackGain(track: Int, gain: Float)
     external fun nativeSetTrackPan(track: Int, pan: Float)
