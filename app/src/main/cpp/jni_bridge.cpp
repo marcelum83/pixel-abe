@@ -116,7 +116,7 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetInputNoiseGate(JNIEnv*, jobjec
     engine().setInputNoiseGate(amount);
 }
 
-// Track Mix & Guitar/Studio FX (tracks 0..7, paramId 0..16)
+// Track Mix, FX Rack & 64-Step Parameter Automation
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTrackGain(JNIEnv*, jobject, jint tr, jfloat g) {
     engine().setTrackGain(tr, g);
@@ -147,7 +147,25 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeSetTrackFx(JNIEnv*, jobject, jint
     engine().setTrackFxParam(tr, paramId, val);
 }
 
-// JAM Layers (0..5), Retrospective CAPTURE, Tape FX & Micro-Nudge
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetAutoRecord(JNIEnv*, jobject, jboolean enabled) {
+    engine().setAutoRecordEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeClearTrackAutomation(JNIEnv*, jobject, jint tr) {
+    engine().clearTrackAutomation(tr);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeGetTrackLiveFx(JNIEnv* env, jobject, jint tr) {
+    const auto v = engine().getTrackLiveFx(tr);
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(v.size()));
+    if (out && !v.empty()) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+    return out;
+}
+
+// JAM Layers (0..5), Crop, Duplicate, Trigger Conditions, CAPTURE, Tape FX & Undo
 JNIEXPORT void JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeRecordLayer(JNIEnv*, jobject, jint layer, jboolean overdub) {
     engine().recordLayer(layer, overdub == JNI_TRUE);
@@ -156,6 +174,26 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeRecordLayer(JNIEnv*, jobject, jin
 JNIEXPORT jboolean JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeCaptureRetrospective(JNIEnv*, jobject, jint layer, jint bars) {
     return engine().captureRetrospective(layer, bars) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetLayerCrop(JNIEnv*, jobject, jint layer, jfloat s, jfloat e) {
+    engine().setLayerCrop(layer, s, e);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeAutoTrimLayerStart(JNIEnv*, jobject, jint layer) {
+    return engine().autoTrimLayerStart(layer);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeDuplicateLayer(JNIEnv*, jobject, jint src, jint dst) {
+    return engine().duplicateLayer(src, dst) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetLayerTriggerCondition(JNIEnv*, jobject, jint layer, jint cond) {
+    engine().setLayerTriggerCondition(layer, cond);
 }
 
 JNIEXPORT void JNICALL
@@ -181,6 +219,40 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeClearLayer(JNIEnv*, jobject, jint
 JNIEXPORT jboolean JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativeUndoLastRecording(JNIEnv*, jobject) {
     return engine().undoLastRecording() ? JNI_TRUE : JNI_FALSE;
+}
+
+// Ableton Follow Actions (Scenes A..D)
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetFollowEnabled(JNIEnv*, jobject, jboolean en) {
+    engine().setFollowEnabled(en == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetActiveScene(JNIEnv*, jobject, jint sc) {
+    engine().setActiveScene(sc);
+}
+
+JNIEXPORT void JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeSetFollowSceneConfig(
+    JNIEnv*, jobject, jint sc, jint mask, jint repeats, jint nextAction) {
+    engine().setFollowSceneConfig(sc, static_cast<uint32_t>(mask), repeats, nextAction);
+}
+
+// Audio-to-MIDI Extraction (Guitar/Voice -> PolySynth, Claps/Taps -> Drums)
+JNIEXPORT jintArray JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeExtractLayerToSynth(JNIEnv* env, jobject, jint layer) {
+    const auto notes = engine().extractLayerToSynth(layer);
+    jintArray out = env->NewIntArray(static_cast<jsize>(notes.size()));
+    if (out && !notes.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(notes.size()), notes.data());
+    return out;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_pixelabe_daw_audio_NativeEngine_nativeExtractLayerToDrums(JNIEnv* env, jobject, jint layer, jint targetPad) {
+    const auto grid = engine().extractLayerToDrums(layer, targetPad);
+    jintArray out = env->NewIntArray(static_cast<jsize>(grid.size()));
+    if (out && !grid.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(grid.size()), grid.data());
+    return out;
 }
 
 // Chromatic Tuner
@@ -296,11 +368,11 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativeExitArrange(JNIEnv*, jobject) {
     engine().exitArrangeMode();
 }
 
-// Telemetry (45 floats) & Waveforms
+// Telemetry (49 floats) & Waveforms
 JNIEXPORT jfloatArray JNICALL
 Java_com_pixelabe_daw_audio_NativeEngine_nativePollTelemetry(JNIEnv* env, jobject) {
     const auto t = engine().getTelemetry();
-    constexpr int kLen = 25 + pixelabe::kTotalTracks + (pixelabe::kAudioLayers * 2); // 45
+    constexpr int kLen = 29 + pixelabe::kTotalTracks + (pixelabe::kAudioLayers * 2); // 49
     float buf[kLen];
     buf[0] = t.running ? 1.0f : 0.0f;
     buf[1] = t.playing ? 1.0f : 0.0f;
@@ -327,10 +399,14 @@ Java_com_pixelabe_daw_audio_NativeEngine_nativePollTelemetry(JNIEnv* env, jobjec
     buf[22] = t.captureReady ? 1.0f : 0.0f;
     buf[23] = static_cast<float>(t.calibrationState);
     buf[24] = t.calibratedLatencyMs;
+    buf[25] = t.followEnabled ? 1.0f : 0.0f;
+    buf[26] = static_cast<float>(t.activeScene);
+    buf[27] = static_cast<float>(t.scenePassCount);
+    buf[28] = static_cast<float>(t.loopPassCount);
 
-    for (int i = 0; i < pixelabe::kTotalTracks; ++i) buf[25 + i] = t.trackPeaks[i];
-    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[33 + l] = static_cast<float>(t.layerStates[l]);
-    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[39 + l] = static_cast<float>(t.layerBars[l]);
+    for (int i = 0; i < pixelabe::kTotalTracks; ++i) buf[29 + i] = t.trackPeaks[i];
+    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[37 + l] = static_cast<float>(t.layerStates[l]);
+    for (int l = 0; l < pixelabe::kAudioLayers; ++l) buf[43 + l] = static_cast<float>(t.layerBars[l]);
 
     jfloatArray out = env->NewFloatArray(kLen);
     if (out) env->SetFloatArrayRegion(out, 0, kLen, buf);

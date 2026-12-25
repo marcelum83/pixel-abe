@@ -12,9 +12,39 @@ enum class JamOverlay {
     GROOVE,
     DRUMS_SYNTH,
     FX,
+    CLIP_EDIT,
+    FOLLOW,
     TUNER,
     PROJECTS,
 }
+
+enum class TriggerConditionOption(val code: Int, val label: String) {
+    ALWAYS(0, "Always"),
+    ONE_OF_TWO(1, "1st / 2"),
+    TWO_OF_TWO(2, "2nd / 2"),
+    ONE_OF_FOUR(3, "1st / 4"),
+    LAST_OF_FOUR(4, "Fill 4/4"),
+    PROB_50(5, "50%"),
+    PROB_75(6, "75%"),
+}
+
+enum class FollowActionOption(val code: Int, val label: String) {
+    STAY(0, "Loop ∞"),
+    NEXT(1, "→ Next"),
+    PREV(2, "← Prev"),
+    FIRST(3, "→ A"),
+    RANDOM_ANY(4, "🎲 Any A–D"),
+    RANDOM_OTHER(5, "🎲 Other"),
+    STOP(6, "■ Stop"),
+}
+
+data class FollowSceneUi(
+    val sceneIndex: Int,
+    val name: String,
+    val trackMask: Int, // bits 0..7
+    val repeatCount: Int,
+    val nextAction: FollowActionOption,
+)
 
 enum class PlayInstrument(val label: String) {
     DRUMS("ABE DRUMS"),
@@ -184,9 +214,12 @@ data class TrackUiState(
     val peak: Float = 0f,
     val layerState: LayerState = LayerState.EMPTY,
     val recordedBars: Int = 0,
+    val clipStartFrac: Float = 0f,
+    val clipEndFrac: Float = 1f,
     val speedMode: Int = 1,          // 0=0.5x, 1=1x, 2=2x
     val reverse: Boolean = false,
     val nudgeMs: Float = 0f,         // -80..+80ms micro-timing offset
+    val triggerCond: TriggerConditionOption = TriggerConditionOption.ALWAYS,
     val peaks: List<Float> = emptyList(),
     val fx: FxRackUiState = FxRackUiState(),
 )
@@ -233,6 +266,13 @@ data class StudioUiState(
     val selectedLayerCount: Int = 1,
     val activeLayerIndex: Int = 0,
     val selectedFxTrack: Int = 0,
+    val editingClipLayer: Int = 0,
+    val autoRecEnabled: Boolean = false,
+    val followEnabled: Boolean = false,
+    val activeScene: Int = 0,
+    val scenePassCount: Int = 0,
+    val loopPassCount: Int = 0,
+    val followScenes: List<FollowSceneUi> = defaultFollowScenes(),
     val overdubMode: Boolean = false,
     // Engine & Transport
     val engineRunning: Boolean = false,
@@ -304,6 +344,13 @@ fun defaultDrumPattern(): List<List<Boolean>> {
     pads[3][14] = true
     return pads.map { it.toList() }
 }
+
+fun defaultFollowScenes(): List<FollowSceneUi> = listOf(
+    FollowSceneUi(0, "Scene A", 0b01000001, 4, FollowActionOption.NEXT),
+    FollowSceneUi(1, "Scene B", 0b11000111, 4, FollowActionOption.RANDOM_ANY),
+    FollowSceneUi(2, "Scene C", 0b01000011, 2, FollowActionOption.NEXT),
+    FollowSceneUi(3, "Scene D", 0xFF, 2, FollowActionOption.FIRST),
+)
 
 fun defaultTracks(): List<TrackUiState> = listOf(
     TrackUiState(0, "GUITAR LOOP 1", Color(0xFFFF5A5F), isAudioLayer = true),

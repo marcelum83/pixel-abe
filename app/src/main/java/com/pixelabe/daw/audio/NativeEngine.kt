@@ -57,15 +57,31 @@ class NativeEngine {
     external fun nativeSetTrackSolo(track: Int, solo: Boolean)
     external fun nativeSetTrackMonitor(track: Int, monitor: Boolean)
     external fun nativeSetTrackFx(track: Int, paramId: Int, value: Float)
+    external fun nativeSetAutoRecord(enabled: Boolean)
+    external fun nativeClearTrackAutomation(track: Int)
+    external fun nativeGetTrackLiveFx(track: Int): FloatArray
 
-    // JAM Layers (0..5), Retrospective CAPTURE, Tape FX & Micro-Nudge
+    // JAM Layers (0..5), Crop, Duplicate, Trigger Conditions, CAPTURE, Tape FX & Undo
     external fun nativeRecordLayer(layer: Int, overdub: Boolean)
     external fun nativeCaptureRetrospective(layer: Int, bars: Int): Boolean
+    external fun nativeSetLayerCrop(layer: Int, startFrac: Float, endFrac: Float)
+    external fun nativeAutoTrimLayerStart(layer: Int): Float
+    external fun nativeDuplicateLayer(srcLayer: Int, dstLayer: Int): Boolean
+    external fun nativeSetLayerTriggerCondition(layer: Int, condCode: Int)
     external fun nativeSetLayerTapeMode(layer: Int, speedMode: Int, reverse: Boolean)
     external fun nativeSetLayerNudgeMs(layer: Int, ms: Float)
     external fun nativeToggleLayerPlay(layer: Int)
     external fun nativeClearLayer(layer: Int)
     external fun nativeUndoLastRecording(): Boolean
+
+    // Ableton Follow Actions (Scenes A..D)
+    external fun nativeSetFollowEnabled(enabled: Boolean)
+    external fun nativeSetActiveScene(sceneIdx: Int)
+    external fun nativeSetFollowSceneConfig(sceneIdx: Int, trackMask: Int, repeatCount: Int, nextAction: Int)
+
+    // Audio-to-MIDI Extraction (Melody -> Synth, Claps/Taps -> Drums)
+    external fun nativeExtractLayerToSynth(layer: Int): IntArray
+    external fun nativeExtractLayerToDrums(layer: Int, targetPad: Int): IntArray
 
     // Chromatic Tuner
     external fun nativePollTuner(): FloatArray

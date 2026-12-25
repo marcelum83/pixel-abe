@@ -9,13 +9,14 @@ namespace pixelabe {
 
 /**
  * Zero-Allocation Real-Time Audio Layer Reader supporting:
- * 1. Bit-exact direct readout when BPM == recordedBpm & 1x forward (zero coloration).
- * 2. Tape Modes: Half-Speed (0.5x octave-down), Normal (1x), Double-Speed (2x), and Reverse (REV).
- * 3. Pitch-Preserving Dual-Grain Hann-Window OLA Time-Stretch when project BPM != recordedBpm!
+ * 1. Non-destructive Crop Region [startSample .. startSample + regionLen) with 64-sample seam crossfade.
+ * 2. Bit-exact direct readout when BPM == recordedBpm & 1x forward.
+ * 3. Tape Modes: Half-Speed (0.5x), Normal (1x), Double-Speed (2x), and Reverse (REV).
+ * 4. Pitch-Preserving Dual-Grain Hann-Window OLA Time-Stretch when project BPM != recordedBpm.
  */
 class TimeStretchReader {
 public:
-    static constexpr int32_t kGrainLen = 2048; // ~42.6ms @ 48kHz — warm & transparent on guitar/bass
+    static constexpr int32_t kGrainLen = 2048;
 
     void reset() noexcept {
         phase_ = 0;
@@ -24,12 +25,6 @@ public:
         initialized_ = false;
     }
 
-    /**
-     * Read one sample for the given logical timeline position `logicalPos` inside a loop of `lengthFrames`.
-     * - `bpmRatio = currentBpm / recordedBpm` (e.g. 1.10 when sped up 10%).
-     * - `speedMode`: 0 = 0.5x Half-Speed Tape, 1 = 1x Normal, 2 = 2x Double-Speed Tape.
-     * - `reverse`: true plays backwards.
-     */
     inline float readSample(
         const std::vector<float>& buf,
         int32_t lengthFrames,
@@ -37,13 +32,28 @@ public:
         float bpmRatio,
         int32_t speedMode,
         bool reverse) noexcept {
-        if (lengthFrames <= 4) return 0.0f;
+        return readSampleRegion(buf, 0, lengthFrames, logicalPos, bpmRatio, speedMode, reverse);
+    }
 
-        const double len = static_cast<double>(lengthFrames);
+    inline float readSampleRegion(
+        const std::vector<float>& buf,
+        int32_t startSample,
+        int32_t regionLen,
+        int64_t logicalPos,
+        float bpmRatio,
+        int32_t speedMode,
+        bool reverse) noexcept {
+        if (regionLen <= 4 || startSample < 0) return 0.0f;
+        const int32_t bufSize = static_cast<int32_t>(buf.size());
+        if (startSample + regionLen > bufSize) {
+            regionLen = bufSize - startSample;
+            if (regionLen <= 4) return 0.0f;
+        }
+
+        const double len = static_cast<double>(regionLen);
         const float tapeSpeed = (speedMode == 0) ? 0.5f : (speedMode == 2 ? 2.0f : 1.0f);
         const bool needsStretch = (std::fabs(bpmRatio - 1.0f) > 0.004f);
 
-        // Compute normalized target anchor position [0, len) on the source recording
         double targetPos = std::fmod(static_cast<double>(logicalPos) * static_cast<double>(bpmRatio) * static_cast<double>(tapeSpeed), len);
         if (targetPos < 0.0) targetPos += len;
         if (reverse) {
@@ -51,15 +61,11 @@ public:
             if (targetPos < 0.0) targetPos += len;
         }
 
-        // Fast bit-exact / tape-interpolated path when no pitch-preserving BPM stretch is needed
         if (!needsStretch) {
             initialized_ = false;
-            return sampleLinear(buf, lengthFrames, targetPos);
+            return sampleRegionLinear(buf, startSample, regionLen, targetPos);
         }
 
-        // Dual-Grain Overlap-Add Pitch-Preserving Time-Stretch:
-        // Grain A & Grain B run 180° out of phase; each reads at natural tapeSpeed (preserving original pitch!)
-        // while snapping its anchor to `targetPos` every kGrainLen samples so tempo stays 100% locked!
         if (!initialized_) {
             phase_ = 0;
             grainAStart_ = targetPos;
@@ -81,12 +87,11 @@ public:
         const double posA = wrapPos(grainAStart_ + dir * static_cast<double>(ageA) * static_cast<double>(tapeSpeed), len);
         const double posB = wrapPos(grainBStart_ + dir * static_cast<double>(ageB) * static_cast<double>(tapeSpeed), len);
 
-        // Hann window: sin²(pi * age / kGrainLen) — sums cleanly to 1.0 for 50% overlap!
         const float wA = hannWindow(ageA);
         const float wB = hannWindow(ageB);
 
-        const float out = sampleLinear(buf, lengthFrames, posA) * wA +
-                          sampleLinear(buf, lengthFrames, posB) * wB;
+        const float out = sampleRegionLinear(buf, startSample, regionLen, posA) * wA +
+                          sampleRegionLinear(buf, startSample, regionLen, posB) * wB;
 
         phase_ = (phase_ + 1) % kGrainLen;
         return out;
@@ -104,11 +109,22 @@ private:
         return s * s;
     }
 
-    static inline float sampleLinear(const std::vector<float>& buf, int32_t len, double pos) noexcept {
+    static inline float sampleRegionLinear(const std::vector<float>& buf, int32_t start, int32_t len, double pos) noexcept {
         const int32_t i0 = static_cast<int32_t>(pos) % len;
         const int32_t i1 = (i0 + 1) % len;
         const float frac = static_cast<float>(pos - std::floor(pos));
-        return buf[i0] + (buf[i1] - buf[i0]) * frac;
+        float s = buf[start + i0] + (buf[start + i1] - buf[start + i0]) * frac;
+
+        // 64-sample click-free seam envelope for non-destructive cropped regions
+        constexpr int32_t kFade = 64;
+        if (len > kFade * 3) {
+            if (i0 < kFade) {
+                s *= static_cast<float>(i0) / static_cast<float>(kFade);
+            } else if (i0 > len - kFade) {
+                s *= static_cast<float>(len - i0) / static_cast<float>(kFade);
+            }
+        }
+        return s;
     }
 
     int32_t phase_ = 0;

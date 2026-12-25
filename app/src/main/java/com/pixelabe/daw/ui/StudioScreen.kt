@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixelabe.daw.model.AbeDrumKit
 import com.pixelabe.daw.model.ClickStyleOption
+import com.pixelabe.daw.model.FollowSceneUi
 import com.pixelabe.daw.model.FxPreset
 import com.pixelabe.daw.model.InputChannelMode
 import com.pixelabe.daw.model.JamOverlay
@@ -52,6 +53,7 @@ import com.pixelabe.daw.model.StudioMode
 import com.pixelabe.daw.model.StudioUiState
 import com.pixelabe.daw.model.SynthScale
 import com.pixelabe.daw.model.TimeSignatureOption
+import com.pixelabe.daw.model.TriggerConditionOption
 import com.pixelabe.daw.model.midiToNoteName
 import com.pixelabe.daw.ui.theme.StudioColors
 import kotlin.math.abs
@@ -73,6 +75,18 @@ fun StudioScreen(
     onAddLayer: () -> Unit,
     onLayerTapeMode: (Int, Int, Boolean) -> Unit,
     onLayerNudgeDelta: (Int, Float) -> Unit,
+    onOpenClipEdit: (Int) -> Unit,
+    onCropChange: (Int, Float, Float) -> Unit,
+    onAutoTrimStart: (Int) -> Unit,
+    onDuplicateLayer: (Int) -> Unit,
+    onExtractToSynth: (Int) -> Unit,
+    onExtractToDrums: (Int, Int) -> Unit,
+    onTriggerCondition: (Int, TriggerConditionOption) -> Unit,
+    onToggleFollow: () -> Unit,
+    onLaunchScene: (Int) -> Unit,
+    onUpdateFollowScene: (FollowSceneUi) -> Unit,
+    onToggleAutoRec: () -> Unit,
+    onClearAuto: (Int) -> Unit,
     onHeroRecord: () -> Unit,
     onTogglePlay: () -> Unit,
     onStopAll: () -> Unit,
@@ -267,6 +281,7 @@ fun StudioScreen(
                                 onSelectFxTrack(idx)
                                 onSetOverlay(JamOverlay.FX)
                             },
+                            onOpenClipEdit = onOpenClipEdit,
                             onOpenOverlay = onSetOverlay,
                             onHeroRecord = onHeroRecord,
                             onTogglePlay = onTogglePlay,
@@ -340,6 +355,8 @@ fun StudioScreen(
                     FxView(
                         state = state,
                         onSelectTrack = onSelectFxTrack,
+                        onToggleAutoRec = onToggleAutoRec,
+                        onClearAuto = onClearAuto,
                         onTrackGain = onTrackGain,
                         onTrackPan = onTrackPan,
                         onTrackMute = onTrackMute,
@@ -349,6 +366,29 @@ fun StudioScreen(
                         onApplyPreset = onApplyPreset,
                         onSaveCustomPreset = onSaveCustomPreset,
                         onResetFx = onResetFx,
+                    )
+                }
+
+                JamOverlay.CLIP_EDIT -> OverlayFrame("CLIP CROP · AUDIO TO MIDI", "← ${state.mode.label}", { onSetOverlay(JamOverlay.NONE) }) {
+                    ClipEditView(
+                        state = state,
+                        onCropChange = onCropChange,
+                        onAutoTrimStart = onAutoTrimStart,
+                        onDuplicateLayer = onDuplicateLayer,
+                        onExtractToSynth = onExtractToSynth,
+                        onExtractToDrums = onExtractToDrums,
+                        onTriggerCondition = onTriggerCondition,
+                        onTapeMode = onLayerTapeMode,
+                        onNudgeDelta = onLayerNudgeDelta,
+                    )
+                }
+
+                JamOverlay.FOLLOW -> OverlayFrame("FOLLOW ACTIONS (SCENES A–D)", "← ${state.mode.label}", { onSetOverlay(JamOverlay.NONE) }) {
+                    FollowView(
+                        state = state,
+                        onToggleFollow = onToggleFollow,
+                        onLaunchScene = onLaunchScene,
+                        onUpdateScene = onUpdateFollowScene,
                     )
                 }
 

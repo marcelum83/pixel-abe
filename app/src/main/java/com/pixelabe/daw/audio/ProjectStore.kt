@@ -124,9 +124,12 @@ class ProjectStore(private val context: Context) {
                         put("muted", tr.muted)
                         put("solo", tr.solo)
                         put("recordedBars", tr.recordedBars)
+                        put("clipStartFrac", tr.clipStartFrac.toDouble())
+                        put("clipEndFrac", tr.clipEndFrac.toDouble())
                         put("speedMode", tr.speedMode)
                         put("reverse", tr.reverse)
                         put("nudgeMs", tr.nudgeMs.toDouble())
+                        put("triggerCond", tr.triggerCond.code)
                         put("fx", fxToJson(tr.fx))
                     })
                 }
@@ -231,14 +234,20 @@ class ProjectStore(private val context: Context) {
                     val muted = o.optBoolean("muted", false)
                     val solo = o.optBoolean("solo", false)
                     val recBars = o.optInt("recordedBars", 0)
+                    val clipS = o.optDouble("clipStartFrac", 0.0).toFloat()
+                    val clipE = o.optDouble("clipEndFrac", 1.0).toFloat()
                     val spMode = o.optInt("speedMode", 1)
                     val rev = o.optBoolean("reverse", false)
                     val nudge = o.optDouble("nudgeMs", 0.0).toFloat()
+                    val tCondCode = o.optInt("triggerCond", 0)
+                    val tCond = com.pixelabe.daw.model.TriggerConditionOption.entries.firstOrNull { it.code == tCondCode }
+                        ?: com.pixelabe.daw.model.TriggerConditionOption.ALWAYS
                     val trName = o.optString("name", baseTracks[i].name)
 
                     baseTracks[i] = baseTracks[i].copy(
                         name = trName, gain = gain, pan = pan, muted = muted, solo = solo,
-                        recordedBars = recBars, speedMode = spMode, reverse = rev, nudgeMs = nudge, fx = fx,
+                        recordedBars = recBars, clipStartFrac = clipS, clipEndFrac = clipE,
+                        speedMode = spMode, reverse = rev, nudgeMs = nudge, triggerCond = tCond, fx = fx,
                     )
                     engine.nativeSetTrackGain(i, gain)
                     engine.nativeSetTrackPan(i, pan)
@@ -246,8 +255,10 @@ class ProjectStore(private val context: Context) {
                     engine.nativeSetTrackSolo(i, solo)
                     pushFxToEngine(engine, i, fx)
                     if (i < 6) {
+                        engine.nativeSetLayerCrop(i, clipS, clipE)
                         engine.nativeSetLayerTapeMode(i, spMode, rev)
                         engine.nativeSetLayerNudgeMs(i, nudge)
+                        engine.nativeSetLayerTriggerCondition(i, tCond.code)
                     }
                 }
             }

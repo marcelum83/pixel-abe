@@ -65,6 +65,7 @@ fun JamView(
     onTrackSolo: (Int) -> Unit,
     onTrackMonitor: (Int) -> Unit,
     onOpenLayerFx: (Int) -> Unit,
+    onOpenClipEdit: (Int) -> Unit,
     onOpenOverlay: (JamOverlay) -> Unit,
     onHeroRecord: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -186,6 +187,7 @@ fun JamView(
                     onSolo = { onTrackSolo(layer.index) },
                     onMonitor = { onTrackMonitor(layer.index) },
                     onOpenFx = { onOpenLayerFx(layer.index) },
+                    onOpenClipEdit = { onOpenClipEdit(layer.index) },
                 )
             }
 
@@ -250,16 +252,16 @@ fun JamView(
                 onClick = { onOpenLayerFx(state.activeLayerIndex) },
             )
             MinimalNavText(
+                label = if (state.followEnabled) "Scn ${"ABCD"[state.activeScene.coerceIn(0, 3)]}" else "Follow",
+                active = state.followEnabled,
+                accent = StudioColors.AccentMint,
+                onClick = { onOpenOverlay(JamOverlay.FOLLOW) },
+            )
+            MinimalNavText(
                 label = "Tuner",
                 active = false,
                 accent = StudioColors.AccentMint,
                 onClick = { onOpenOverlay(JamOverlay.TUNER) },
-            )
-            MinimalNavText(
-                label = if (state.overdubMode) "Dub" else "New",
-                active = state.overdubMode,
-                accent = StudioColors.AccentAmber,
-                onClick = onToggleOverdubMode,
             )
             MinimalNavText(
                 label = "Save",
@@ -351,6 +353,7 @@ private fun MinimalLayerCard(
     onSolo: () -> Unit,
     onMonitor: () -> Unit,
     onOpenFx: () -> Unit,
+    onOpenClipEdit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -429,6 +432,17 @@ private fun MinimalLayerCard(
                             color = if (layer.layerState == LayerState.PLAYING) StudioColors.AccentMint else StudioColors.TextMuted,
                             fontSize = 13.sp,
                             modifier = Modifier.clickable { onTogglePlay() }.padding(horizontal = 4.dp),
+                        )
+                        Text(
+                            text = "Edit",
+                            color = if (layer.clipStartFrac > 0.01f || layer.clipEndFrac < 0.99f) layer.accent else StudioColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(StudioColors.Panel)
+                                .clickable { onOpenClipEdit() }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                     Text(

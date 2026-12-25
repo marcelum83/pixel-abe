@@ -47,6 +47,8 @@ import kotlin.math.roundToInt
 fun FxView(
     state: StudioUiState,
     onSelectTrack: (Int) -> Unit,
+    onToggleAutoRec: () -> Unit,
+    onClearAuto: (Int) -> Unit,
     onTrackGain: (Int, Float) -> Unit,
     onTrackPan: (Int, Float) -> Unit,
     onTrackMute: (Int) -> Unit,
@@ -171,6 +173,41 @@ fun FxView(
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                     )
                 }
+            }
+        }
+
+        // ── Live Automation Bar + Razor-Thin Loop Ribbon ───────────────────
+        LoopProgressRibbon(
+            progress = if (state.playing) state.loopProgress else 0f,
+            bars = state.loopBars,
+            accent = if (state.autoRecEnabled) StudioColors.AccentRed else accent,
+            isRecording = state.autoRecEnabled && state.playing,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (state.autoRecEnabled) "● Sweeping knobs records live automation" else "Parameter Automation",
+                color = if (state.autoRecEnabled) StudioColors.AccentRed else StudioColors.TextMuted,
+                fontSize = 11.sp,
+                fontWeight = if (state.autoRecEnabled) FontWeight.Bold else FontWeight.Medium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioPill(
+                    text = if (state.autoRecEnabled) "● Auto On" else "● Auto",
+                    selected = state.autoRecEnabled,
+                    accent = StudioColors.AccentRed,
+                    onClick = onToggleAutoRec,
+                )
+                StudioPill(
+                    text = "Clear Auto",
+                    selected = false,
+                    accent = StudioColors.TextMuted,
+                    onClick = { onClearAuto(trackIdx) },
+                )
             }
         }
 

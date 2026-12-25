@@ -26,8 +26,11 @@ static constexpr int kSynthTrackIdx = 7;   // Track 7: 4-Voice Poly Synth
 static constexpr int kTotalTracks = 8;
 static constexpr int kWaveformBins = 72;
 static constexpr int32_t kMaxLayerSeconds = 72;
-static constexpr int32_t kCaptureRingSeconds = 40; // Retrospective CAPTURE buffer (up to 16+ bars)
+static constexpr int32_t kCaptureRingSeconds = 40;
 static constexpr int kMaxArrangeClips = 64;
+static constexpr int kAutoSteps = 64;
+static constexpr int kFxParamCount = 17;
+static constexpr int kFollowScenes = 4;    // Scenes A, B, C, D for Ableton Follow Actions
 
 enum class LayerState : int32_t {
     Empty = 0,
@@ -44,14 +47,52 @@ enum class InputChannelMode : int32_t {
     Stereo = 3,
 };
 
+/**
+ * Per-layer Trigger Conditions (Ableton / Elektron style):
+ * 0=Always, 1=1st of 2, 2=2nd of 2, 3=1st of 4, 4=Last of 4 (Fill), 5=50% Random, 6=75% Random
+ */
+enum class TriggerCondition : int32_t {
+    Always = 0,
+    OneOfTwo = 1,
+    TwoOfTwo = 2,
+    OneOfFour = 3,
+    LastOfFour = 4,
+    Prob50 = 5,
+    Prob75 = 6,
+};
+
+/**
+ * Ableton Follow Actions executed after a Scene repeats N times:
+ * 0=Loop Forever, 1=Next, 2=Prev, 3=First (A), 4=Random (Any A-D), 5=Other Random, 6=Stop
+ */
+enum class FollowActionType : int32_t {
+    Stay = 0,
+    Next = 1,
+    Prev = 2,
+    First = 3,
+    RandomAny = 4,
+    RandomOther = 5,
+    Stop = 6,
+};
+
+struct FollowSceneConfig {
+    std::atomic<uint32_t> trackMask{0xFFu}; // bits 0..7 -> tracks 0..7 active in this scene
+    std::atomic<int32_t> repeatCount{4};    // 1, 2, 4, 8 loops before follow action fires
+    std::atomic<int32_t> nextAction{0};     // FollowActionType code
+};
+
 struct AudioLayer {
     std::vector<float> samples;
     std::atomic<int32_t> lengthFrames{0};
     std::atomic<int32_t> lengthBars{0};
     std::atomic<float> recordedBpm{120.0f};
+    std::atomic<float> clipStartFrac{0.0f};  // Non-destructive crop start [0..0.95]
+    std::atomic<float> clipEndFrac{1.0f};    // Non-destructive crop end [0.05..1.0]
     std::atomic<int32_t> speedMode{1};       // 0 = 0.5x, 1 = 1x, 2 = 2x
     std::atomic<bool> reverse{false};
-    std::atomic<int32_t> nudgeSamples{0};    // Non-destructive micro-timing nudge (-80..+80ms)
+    std::atomic<int32_t> nudgeSamples{0};
+    std::atomic<int32_t> triggerCond{0};     // TriggerCondition code
+    std::atomic<bool> condActivePass{true};  // Evaluated on each loop wrap
     std::atomic<int32_t> state{static_cast<int32_t>(LayerState::Empty)};
     std::array<float, kWaveformBins> peaks{};
     TimeStretchReader reader;
@@ -69,6 +110,11 @@ struct TrackChannel {
     std::atomic<bool> monitorEnabled{false};
     std::atomic<float> peakMeter{0.0f};
     float smoothedGain = 0.85f;
+
+    // 64-step lock-free Parameter Automation per FX param (0..16)
+    std::array<std::array<std::atomic<float>, kAutoSteps>, kFxParamCount> autoValues{};
+    std::array<std::atomic<bool>, kFxParamCount> autoHasData{};
+    std::array<std::atomic<float>, kFxParamCount> liveFxValues{};
 };
 
 struct ArrangeClip {
@@ -103,8 +149,12 @@ struct EngineTelemetry {
     bool canUndo = false;
     int32_t recordingLayer = -1;
     bool captureReady = false;
-    int32_t calibrationState = 0;      // 0=Idle, 1=Measuring, 2=Success, 3=Failed
+    int32_t calibrationState = 0;
     float calibratedLatencyMs = 20.0f;
+    bool followEnabled = false;
+    int32_t activeScene = 0;
+    int32_t scenePassCount = 0;
+    int32_t loopPassCount = 0;
     std::array<float, kTotalTracks> trackPeaks{};
     std::array<int32_t, kAudioLayers> layerStates{};
     std::array<int32_t, kAudioLayers> layerBars{};
@@ -135,28 +185,42 @@ public:
     void setMasterGain(float gain);
     void setInputGain(float gain);
     void setInputNoiseGate(float amount);
-
-    // Auto Round-Trip Latency Calibrator
     void startLatencyCalibration();
 
-    // Track Mixing & Guitar/Studio FX Rack (tracks 0..7, params 0..16)
+    // Track Mixing, Guitar/Studio FX Rack & Live Parameter Automation (tracks 0..7, params 0..16)
     void setTrackGain(int track, float gain);
     void setTrackPan(int track, float pan);
     void setTrackMute(int track, bool muted);
     void setTrackSolo(int track, bool solo);
     void setTrackMonitor(int track, bool monitor);
     void setTrackFxParam(int track, int paramId, float value);
+    void setAutoRecordEnabled(bool enabled);
+    void clearTrackAutomation(int track);
+    std::vector<float> getTrackLiveFx(int track) const;
 
-    // JAM Layer Recording, Retrospective CAPTURE, Tape FX & Undo (layers 0..5)
+    // JAM Layer Recording, Crop/Start-Point, Duplicate, Trigger Conditions, CAPTURE, Tape FX & Undo
     void recordLayer(int layerIdx, bool overdubMode);
     bool captureRetrospective(int layerIdx, int barsToCapture);
+    void setLayerCrop(int layerIdx, float startFrac, float endFrac);
+    float autoTrimLayerStart(int layerIdx);
+    bool duplicateLayer(int srcIdx, int dstIdx);
+    void setLayerTriggerCondition(int layerIdx, int condCode);
     void setLayerTapeMode(int layerIdx, int speedMode, bool reverse);
     void setLayerNudgeMs(int layerIdx, float ms);
     void toggleLayerPlay(int layerIdx);
     void clearLayer(int layerIdx);
     bool undoLastRecording();
 
-    // Chromatic Tuner (UI thread polls at ~25Hz)
+    // Ableton Follow Actions across 4 Scenes (A..D)
+    void setFollowEnabled(bool enabled);
+    void setActiveScene(int sceneIdx);
+    void setFollowSceneConfig(int sceneIdx, uint32_t trackMask, int repeatCount, int nextAction);
+
+    // Audio-to-MIDI extraction (Guitar/Voice -> PolySynth, Claps/Taps -> Drum Sampler!)
+    std::vector<int32_t> extractLayerToSynth(int layerIdx);
+    std::vector<int32_t> extractLayerToDrums(int layerIdx, int targetPad); // targetPad=-1 auto-classifies Kick/Snare/Hat!
+
+    // Chromatic Tuner
     TunerReading pollTuner() const;
 
     // ABE Drum Rack / 808 (Track 6)
@@ -204,6 +268,9 @@ private:
     void snapshotForUndo(int layerIdx);
     void beginLayerCapture(int layerIdx);
     void finalizeLayerRecording(int layerIdx, bool manualStop);
+    void evaluateLoopWrapLogic() noexcept;
+    void applyTrackAutomation(int trackIdx, float loopProgress) noexcept;
+    uint32_t nextRand() noexcept;
     void recomputePeaks(const std::vector<float>& samples, int32_t length, std::array<float, kWaveformBins>& outPeaks);
     float processCalibrationSample(float micIn) noexcept;
     bool renderOfflineWav(const std::string& path, bool useArrange, int fallbackBars, int isolatedTrack) const;
@@ -217,9 +284,18 @@ private:
     TransportClock clock_;
     std::array<AudioLayer, kAudioLayers> layers_;
     std::array<TrackChannel, kTotalTracks> tracks_;
+    std::array<FollowSceneConfig, kFollowScenes> followScenes_;
     DrumEngine drums_;
     PolySynth synth_;
     GuitarTuner tuner_;
+
+    // Follow Actions & Automation state
+    std::atomic<bool> autoRecEnabled_{false};
+    std::atomic<bool> followEnabled_{false};
+    std::atomic<int32_t> activeScene_{0};
+    std::atomic<int32_t> scenePassCount_{0};
+    std::atomic<int32_t> loopPassCount_{0};
+    uint32_t rngState_ = 0x13579BDFu;
 
     // Retrospective CAPTURE continuous RAM ring buffer
     std::vector<float> captureRing_;
@@ -234,8 +310,8 @@ private:
     std::atomic<float> undoRecordedBpm_{120.0f};
     std::atomic<int32_t> undoPrevState_{0};
 
-    // Auto Round-Trip Latency Calibrator state (3 chirp pings)
-    std::atomic<int32_t> calState_{0}; // 0=Idle, 1=Running, 2=Success, 3=Failed
+    // Auto Round-Trip Latency Calibrator state
+    std::atomic<int32_t> calState_{0};
     std::atomic<float> calibratedLatencyMs_{20.0f};
     int32_t calSampleCounter_ = 0;
     int32_t calPulseIndex_ = 0;

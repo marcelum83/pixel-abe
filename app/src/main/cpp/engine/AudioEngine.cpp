@@ -43,9 +43,43 @@ inline uint32_t readLe32(const uint8_t* p) {
            (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
 }
+
+constexpr float kDefaultFxValues[kFxParamCount] = {
+    0.0f, 0.0f, 0.0f, 1.0f, 0.08f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.35f, 1.0f, 0.0f, 0.55f, 0.0f, 0.0f
+};
 } // namespace
 
 AudioEngine::AudioEngine() {
+    for (auto& tr : tracks_) {
+        for (int p = 0; p < kFxParamCount; ++p) {
+            tr.autoHasData[p].store(false, std::memory_order_relaxed);
+            tr.liveFxValues[p].store(kDefaultFxValues[p], std::memory_order_relaxed);
+            for (int s = 0; s < kAutoSteps; ++s) {
+                tr.autoValues[p][s].store(kDefaultFxValues[p], std::memory_order_relaxed);
+            }
+        }
+    }
+    // Musical starter Follow Action scenes:
+    // Scene A: Layer 1 + Drums, play 4x -> Next (Scene B)
+    // Scene B: Layers 1+2+3 + Drums + Synth, play 4x -> Random Any (A-D)
+    // Scene C: Layers 1+2 + Drums, play 2x -> Next (Scene D)
+    // Scene D: All layers, play 2x -> First (Scene A)
+    followScenes_[0].trackMask.store(0b01000001u, std::memory_order_relaxed);
+    followScenes_[0].repeatCount.store(4, std::memory_order_relaxed);
+    followScenes_[0].nextAction.store(static_cast<int32_t>(FollowActionType::Next), std::memory_order_relaxed);
+
+    followScenes_[1].trackMask.store(0b11000111u, std::memory_order_relaxed);
+    followScenes_[1].repeatCount.store(4, std::memory_order_relaxed);
+    followScenes_[1].nextAction.store(static_cast<int32_t>(FollowActionType::RandomAny), std::memory_order_relaxed);
+
+    followScenes_[2].trackMask.store(0b01000011u, std::memory_order_relaxed);
+    followScenes_[2].repeatCount.store(2, std::memory_order_relaxed);
+    followScenes_[2].nextAction.store(static_cast<int32_t>(FollowActionType::Next), std::memory_order_relaxed);
+
+    followScenes_[3].trackMask.store(0xFFu, std::memory_order_relaxed);
+    followScenes_[3].repeatCount.store(2, std::memory_order_relaxed);
+    followScenes_[3].nextAction.store(static_cast<int32_t>(FollowActionType::First), std::memory_order_relaxed);
+
     allocatePools(48000);
 }
 
@@ -188,6 +222,17 @@ void AudioEngine::setPlaying(bool play) {
     if (play) {
         if (!clock_.isPlaying()) {
             captureWriteTotal_.store(0, std::memory_order_relaxed);
+            loopPassCount_.store(0, std::memory_order_relaxed);
+            scenePassCount_.store(0, std::memory_order_relaxed);
+            // Initialize per-layer trigger conditions for Pass 0
+            for (int l = 0; l < kAudioLayers; ++l) {
+                const auto c = static_cast<TriggerCondition>(layers_[l].triggerCond.load(std::memory_order_relaxed));
+                bool ok = true;
+                if (c == TriggerCondition::TwoOfTwo || c == TriggerCondition::LastOfFour) ok = false;
+                else if (c == TriggerCondition::Prob50) ok = (nextRand() & 1u) == 0u;
+                else if (c == TriggerCondition::Prob75) ok = (nextRand() % 4u) != 0u;
+                layers_[l].condActivePass.store(ok, std::memory_order_relaxed);
+            }
             clock_.start(false);
         }
     } else {
@@ -254,17 +299,16 @@ void AudioEngine::startLatencyCalibration() {
 
 float AudioEngine::processCalibrationSample(float micIn) noexcept {
     const int32_t sr = sampleRate_.load(std::memory_order_relaxed);
-    const int32_t settleDelay = (sr * 300) / 1000; // 300ms after button tap so finger tap finishes
-    const int32_t noiseMeasureLen = (sr * 200) / 1000; // 200ms true ambient mean floor
-    const int32_t cycleLen = (sr * 550) / 1000;    // 550ms per ping
-    const int32_t pulseLen = (sr * 16) / 1000;     // 16ms loud 1.2kHz->3.2kHz chirp
-    const int32_t minLat = (sr * 6) / 1000;        // 6ms min round-trip
+    const int32_t settleDelay = (sr * 300) / 1000;
+    const int32_t noiseMeasureLen = (sr * 200) / 1000;
+    const int32_t cycleLen = (sr * 550) / 1000;
+    const int32_t pulseLen = (sr * 16) / 1000;
+    const int32_t minLat = (sr * 6) / 1000;
     const int32_t maxLat = std::min<int32_t>(static_cast<int32_t>(calWindowBuf_.size()) - 1, (sr * 300) / 1000);
 
     const int32_t pos = calSampleCounter_;
     const float boosted = std::fabs(micIn) * 3.0f;
 
-    // Wait for finger tap to settle, then measure true mean ambient noise floor
     if (calPulseIndex_ == 0 && pos < settleDelay + noiseMeasureLen) {
         if (pos >= settleDelay) {
             calNoiseSum_ += boosted;
@@ -280,15 +324,13 @@ float AudioEngine::processCalibrationSample(float micIn) noexcept {
     const int32_t relPos = (calPulseIndex_ == 0) ? (pos - (settleDelay + noiseMeasureLen)) : pos;
     float outPing = 0.0f;
 
-    // Emit crisp 16ms swept chirp (1.2kHz -> 3.2kHz) at high volume
     if (relPos >= 0 && relPos < pulseLen) {
         const float u = static_cast<float>(relPos) / static_cast<float>(pulseLen);
         const float freq = 1200.0f + 2000.0f * u;
-        const float env = std::sin(3.14159265f * u); // smooth Hanning pulse
+        const float env = std::sin(3.14159265f * u);
         outPing = std::sin(2.0f * 3.14159265f * freq * static_cast<float>(relPos) / static_cast<float>(sr)) * env * 0.95f;
     }
 
-    // Record returning envelope inside [0..maxLat]
     if (relPos >= 0 && relPos <= maxLat) {
         calWindowBuf_[static_cast<size_t>(relPos)] = boosted;
         if (relPos >= minLat && boosted > calPeakInWindow_) {
@@ -303,7 +345,6 @@ float AudioEngine::processCalibrationSample(float micIn) noexcept {
         LOGI("Cal ping %d: peak=%.4f floor=%.4f thresh=%.4f peakSample=%d",
              calPulseIndex_, calPeakInWindow_, calNoiseFloor_, thresh, calPeakSample_);
         if (calPeakSample_ >= minLat && calPeakInWindow_ > thresh) {
-            // Walk back from peak to find true onset (first sample crossing 45% of peak)
             const float onsetLevel = calPeakInWindow_ * 0.45f;
             int32_t onset = calPeakSample_;
             for (int32_t k = calPeakSample_; k >= minLat && k >= calPeakSample_ - pulseLen; --k) {
@@ -337,7 +378,7 @@ float AudioEngine::processCalibrationSample(float micIn) noexcept {
     return outPing;
 }
 
-// ── Track Mix & Guitar FX ──────────────────────────────────────────────────
+// ── Track Mix, Guitar FX & Live 64-Step Automation ─────────────────────────
 
 void AudioEngine::setTrackGain(int track, float gain) {
     if (track < 0 || track >= kTotalTracks) return;
@@ -369,11 +410,149 @@ void AudioEngine::setTrackMonitor(int track, bool monitor) {
 }
 
 void AudioEngine::setTrackFxParam(int track, int paramId, float value) {
-    if (track < 0 || track >= kTotalTracks) return;
-    tracks_[track].fx.setParam(paramId, value);
+    if (track < 0 || track >= kTotalTracks || paramId < 0 || paramId >= kFxParamCount) return;
+    auto& tr = tracks_[track];
+    tr.fx.setParam(paramId, value);
+    tr.liveFxValues[paramId].store(value, std::memory_order_relaxed);
+
+    // Record live knob sweep into 64-step automation lane if Auto-Rec is armed!
+    if (autoRecEnabled_.load(std::memory_order_relaxed) && telemetryPlaying_.load(std::memory_order_relaxed)) {
+        const bool wasActive = tr.autoHasData[paramId].load(std::memory_order_relaxed);
+        if (!wasActive) {
+            for (int s = 0; s < kAutoSteps; ++s) {
+                tr.autoValues[paramId][s].store(value, std::memory_order_relaxed);
+            }
+            tr.autoHasData[paramId].store(true, std::memory_order_release);
+        }
+        const float prog = telemetryLoopProgress_.load(std::memory_order_relaxed);
+        const int step = std::clamp(static_cast<int>(prog * kAutoSteps), 0, kAutoSteps - 1);
+        tr.autoValues[paramId][step].store(value, std::memory_order_relaxed);
+        tr.autoValues[paramId][(step + 1) % kAutoSteps].store(value, std::memory_order_relaxed);
+    }
 }
 
-// ── JAM Layer Recording, Retrospective CAPTURE, Tape FX & Undo ─────────────
+void AudioEngine::setAutoRecordEnabled(bool enabled) {
+    autoRecEnabled_.store(enabled, std::memory_order_relaxed);
+}
+
+void AudioEngine::clearTrackAutomation(int track) {
+    if (track < 0 || track >= kTotalTracks) return;
+    for (int p = 0; p < kFxParamCount; ++p) {
+        tracks_[track].autoHasData[p].store(false, std::memory_order_release);
+    }
+}
+
+std::vector<float> AudioEngine::getTrackLiveFx(int track) const {
+    if (track < 0 || track >= kTotalTracks) return {};
+    std::vector<float> out(kFxParamCount);
+    for (int p = 0; p < kFxParamCount; ++p) {
+        out[p] = tracks_[track].liveFxValues[p].load(std::memory_order_relaxed);
+    }
+    return out;
+}
+
+void AudioEngine::applyTrackAutomation(int trackIdx, float loopProgress) noexcept {
+    auto& tr = tracks_[trackIdx];
+    const float pos = std::clamp(loopProgress, 0.0f, 0.9999f) * static_cast<float>(kAutoSteps);
+    const int s0 = static_cast<int>(pos) % kAutoSteps;
+    const int s1 = (s0 + 1) % kAutoSteps;
+    const float frac = pos - std::floor(pos);
+
+    for (int p = 0; p < kFxParamCount; ++p) {
+        if (!tr.autoHasData[p].load(std::memory_order_acquire)) continue;
+        // Skip discrete integer params (ampMode=5, delayDiv=12) from interpolation
+        const float v0 = tr.autoValues[p][s0].load(std::memory_order_relaxed);
+        const float v1 = tr.autoValues[p][s1].load(std::memory_order_relaxed);
+        const float val = (p == 5 || p == 12) ? v0 : (v0 + (v1 - v0) * frac);
+        tr.fx.setParam(p, val);
+        tr.liveFxValues[p].store(val, std::memory_order_relaxed);
+    }
+}
+
+// ── Ableton Follow Actions & Per-Layer Trigger Conditions ──────────────────
+
+uint32_t AudioEngine::nextRand() noexcept {
+    uint32_t x = rngState_;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    rngState_ = x;
+    return x;
+}
+
+void AudioEngine::setFollowEnabled(bool enabled) {
+    followEnabled_.store(enabled, std::memory_order_relaxed);
+    if (enabled) scenePassCount_.store(0, std::memory_order_relaxed);
+}
+
+void AudioEngine::setActiveScene(int sceneIdx) {
+    activeScene_.store(std::clamp(sceneIdx, 0, kFollowScenes - 1), std::memory_order_release);
+    scenePassCount_.store(0, std::memory_order_relaxed);
+}
+
+void AudioEngine::setFollowSceneConfig(int sceneIdx, uint32_t trackMask, int repeatCount, int nextAction) {
+    if (sceneIdx < 0 || sceneIdx >= kFollowScenes) return;
+    followScenes_[sceneIdx].trackMask.store(trackMask, std::memory_order_relaxed);
+    followScenes_[sceneIdx].repeatCount.store(std::clamp(repeatCount, 1, 16), std::memory_order_relaxed);
+    followScenes_[sceneIdx].nextAction.store(std::clamp(nextAction, 0, 6), std::memory_order_relaxed);
+}
+
+void AudioEngine::evaluateLoopWrapLogic() noexcept {
+    const int32_t nextLoopPass = loopPassCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+
+    // 1. Evaluate per-layer Trigger Conditions (1st of 2, Last of 4 Fill, 50%, 75%!)
+    for (int l = 0; l < kAudioLayers; ++l) {
+        const auto c = static_cast<TriggerCondition>(layers_[l].triggerCond.load(std::memory_order_relaxed));
+        bool active = true;
+        switch (c) {
+            case TriggerCondition::Always: active = true; break;
+            case TriggerCondition::OneOfTwo: active = (nextLoopPass % 2) == 0; break;
+            case TriggerCondition::TwoOfTwo: active = (nextLoopPass % 2) == 1; break;
+            case TriggerCondition::OneOfFour: active = (nextLoopPass % 4) == 0; break;
+            case TriggerCondition::LastOfFour: active = (nextLoopPass % 4) == 3; break;
+            case TriggerCondition::Prob50: active = (nextRand() & 1u) == 0u; break;
+            case TriggerCondition::Prob75: active = (nextRand() % 4u) != 0u; break;
+        }
+        layers_[l].condActivePass.store(active, std::memory_order_relaxed);
+    }
+
+    // 2. Evaluate Ableton Follow Actions across Scenes A..D
+    if (!followEnabled_.load(std::memory_order_relaxed)) return;
+    const int curSc = std::clamp(activeScene_.load(std::memory_order_relaxed), 0, kFollowScenes - 1);
+    const int passes = scenePassCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+    const int targetRepeats = followScenes_[curSc].repeatCount.load(std::memory_order_relaxed);
+    if (passes >= targetRepeats) {
+        scenePassCount_.store(0, std::memory_order_relaxed);
+        const auto act = static_cast<FollowActionType>(followScenes_[curSc].nextAction.load(std::memory_order_relaxed));
+        switch (act) {
+            case FollowActionType::Stay:
+                break;
+            case FollowActionType::Next:
+                activeScene_.store((curSc + 1) % kFollowScenes, std::memory_order_release);
+                break;
+            case FollowActionType::Prev:
+                activeScene_.store((curSc + kFollowScenes - 1) % kFollowScenes, std::memory_order_release);
+                break;
+            case FollowActionType::First:
+                activeScene_.store(0, std::memory_order_release);
+                break;
+            case FollowActionType::RandomAny:
+                activeScene_.store(static_cast<int32_t>(nextRand() % kFollowScenes), std::memory_order_release);
+                break;
+            case FollowActionType::RandomOther: {
+                int pick = static_cast<int>(nextRand() % (kFollowScenes - 1));
+                if (pick >= curSc) ++pick;
+                activeScene_.store(pick, std::memory_order_release);
+                break;
+            }
+            case FollowActionType::Stop:
+                clock_.stop();
+                break;
+        }
+    }
+}
+
+// ── JAM Layer Recording, Crop, Duplicate, CAPTURE, Tape FX & Undo ──────────
 
 void AudioEngine::snapshotForUndo(int layerIdx) {
     if (layerIdx < 0 || layerIdx >= kAudioLayers) return;
@@ -453,8 +632,6 @@ bool AudioEngine::captureRetrospective(int layerIdx, int barsToCapture) {
     snapshotForUndo(layerIdx);
     auto& layer = layers_[layerIdx];
 
-    // Extract the last `actualFrames` from captureRing_, aligned to the master clock modulo `actualFrames`
-    // and shifted by calibrated round-trip latency so the captured groove lands DEAD-ON the beat!
     const int64_t readEnd = written - latComp;
     const int64_t readStart = readEnd - actualFrames;
     const int64_t clockStart = clockAtWrite - latComp - actualFrames;
@@ -465,7 +642,6 @@ bool AudioEngine::captureRetrospective(int layerIdx, int barsToCapture) {
         layer.samples[static_cast<size_t>(destPos)] = captureRing_[static_cast<size_t>(ringPos)];
     }
 
-    // 128-sample click-free loop seam fade
     const int32_t fade = std::min(128, actualFrames / 8);
     for (int32_t i = 0; i < fade; ++i) {
         const float g = static_cast<float>(i) / static_cast<float>(fade);
@@ -476,6 +652,8 @@ bool AudioEngine::captureRetrospective(int layerIdx, int barsToCapture) {
     layer.lengthFrames.store(actualFrames, std::memory_order_release);
     layer.lengthBars.store(targetBars, std::memory_order_release);
     layer.recordedBpm.store(clock_.bpm(), std::memory_order_release);
+    layer.clipStartFrac.store(0.0f, std::memory_order_relaxed);
+    layer.clipEndFrac.store(1.0f, std::memory_order_relaxed);
     layer.speedMode.store(1, std::memory_order_relaxed);
     layer.reverse.store(false, std::memory_order_relaxed);
     layer.nudgeSamples.store(0, std::memory_order_relaxed);
@@ -483,6 +661,74 @@ bool AudioEngine::captureRetrospective(int layerIdx, int barsToCapture) {
     recomputePeaks(layer.samples, actualFrames, layer.peaks);
     layer.state.store(static_cast<int32_t>(LayerState::Playing), std::memory_order_release);
     return true;
+}
+
+void AudioEngine::setLayerCrop(int layerIdx, float startFrac, float endFrac) {
+    if (layerIdx < 0 || layerIdx >= kAudioLayers) return;
+    const float s = std::clamp(startFrac, 0.0f, 0.94f);
+    const float e = std::clamp(endFrac, s + 0.05f, 1.0f);
+    layers_[layerIdx].clipStartFrac.store(s, std::memory_order_relaxed);
+    layers_[layerIdx].clipEndFrac.store(e, std::memory_order_relaxed);
+}
+
+float AudioEngine::autoTrimLayerStart(int layerIdx) {
+    if (layerIdx < 0 || layerIdx >= kAudioLayers) return 0.0f;
+    const auto& layer = layers_[layerIdx];
+    const int32_t len = layer.lengthFrames.load(std::memory_order_acquire);
+    if (len <= 256) return 0.0f;
+    int32_t firstHit = 0;
+    for (int32_t i = 0; i < len; ++i) {
+        if (std::fabs(layer.samples[i]) > 0.032f) {
+            firstHit = std::max(0, i - 64);
+            break;
+        }
+    }
+    const float frac = std::clamp(static_cast<float>(firstHit) / static_cast<float>(len), 0.0f, 0.85f);
+    layers_[layerIdx].clipStartFrac.store(frac, std::memory_order_relaxed);
+    return frac;
+}
+
+bool AudioEngine::duplicateLayer(int srcIdx, int dstIdx) {
+    if (srcIdx < 0 || srcIdx >= kAudioLayers || dstIdx < 0 || dstIdx >= kAudioLayers || srcIdx == dstIdx) return false;
+    const auto& src = layers_[srcIdx];
+    const int32_t len = src.lengthFrames.load(std::memory_order_acquire);
+    if (len <= 0) return false;
+
+    snapshotForUndo(dstIdx);
+    auto& dst = layers_[dstIdx];
+    std::memcpy(dst.samples.data(), src.samples.data(), static_cast<size_t>(len) * sizeof(float));
+    dst.lengthFrames.store(len, std::memory_order_release);
+    dst.lengthBars.store(src.lengthBars.load(std::memory_order_relaxed), std::memory_order_release);
+    dst.recordedBpm.store(src.recordedBpm.load(std::memory_order_relaxed), std::memory_order_release);
+    dst.clipStartFrac.store(src.clipStartFrac.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.clipEndFrac.store(src.clipEndFrac.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.speedMode.store(src.speedMode.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.reverse.store(src.reverse.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.nudgeSamples.store(src.nudgeSamples.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.triggerCond.store(src.triggerCond.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    dst.condActivePass.store(true, std::memory_order_relaxed);
+    dst.peaks = src.peaks;
+    dst.reader.reset();
+
+    // Also copy live FX params & automation lanes
+    for (int p = 0; p < kFxParamCount; ++p) {
+        const float v = tracks_[srcIdx].liveFxValues[p].load(std::memory_order_relaxed);
+        tracks_[dstIdx].fx.setParam(p, v);
+        tracks_[dstIdx].liveFxValues[p].store(v, std::memory_order_relaxed);
+        tracks_[dstIdx].autoHasData[p].store(tracks_[srcIdx].autoHasData[p].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        for (int s = 0; s < kAutoSteps; ++s) {
+            tracks_[dstIdx].autoValues[p][s].store(tracks_[srcIdx].autoValues[p][s].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+    }
+
+    dst.state.store(static_cast<int32_t>(LayerState::Playing), std::memory_order_release);
+    return true;
+}
+
+void AudioEngine::setLayerTriggerCondition(int layerIdx, int condCode) {
+    if (layerIdx < 0 || layerIdx >= kAudioLayers) return;
+    layers_[layerIdx].triggerCond.store(std::clamp(condCode, 0, 6), std::memory_order_relaxed);
+    if (condCode == 0) layers_[layerIdx].condActivePass.store(true, std::memory_order_relaxed);
 }
 
 void AudioEngine::setLayerTapeMode(int layerIdx, int speedMode, bool reverse) {
@@ -521,9 +767,13 @@ void AudioEngine::clearLayer(int layerIdx) {
     layer.state.store(static_cast<int32_t>(LayerState::Empty), std::memory_order_release);
     layer.lengthFrames.store(0, std::memory_order_release);
     layer.lengthBars.store(0, std::memory_order_release);
+    layer.clipStartFrac.store(0.0f, std::memory_order_relaxed);
+    layer.clipEndFrac.store(1.0f, std::memory_order_relaxed);
     layer.speedMode.store(1, std::memory_order_relaxed);
     layer.reverse.store(false, std::memory_order_relaxed);
     layer.nudgeSamples.store(0, std::memory_order_relaxed);
+    layer.triggerCond.store(0, std::memory_order_relaxed);
+    layer.condActivePass.store(true, std::memory_order_relaxed);
     layer.peaks.fill(0.0f);
 }
 
@@ -558,6 +808,179 @@ bool AudioEngine::undoLastRecording() {
 
 TunerReading AudioEngine::pollTuner() const {
     return tuner_.analyze(sampleRate_.load(std::memory_order_relaxed));
+}
+
+// ── Audio-to-MIDI Extraction (Melody -> PolySynth & Claps/Taps -> Drums) ───
+
+std::vector<int32_t> AudioEngine::extractLayerToSynth(int layerIdx) {
+    std::vector<int32_t> notes(kSynthSteps, -1);
+    if (layerIdx < 0 || layerIdx >= kAudioLayers) return notes;
+
+    const auto& layer = layers_[layerIdx];
+    const int32_t len = layer.lengthFrames.load(std::memory_order_acquire);
+    const int32_t sr = sampleRate_.load(std::memory_order_relaxed);
+    if (len < 1024 || sr < 8000) return notes;
+
+    const float sf = layer.clipStartFrac.load(std::memory_order_relaxed);
+    const float ef = layer.clipEndFrac.load(std::memory_order_relaxed);
+    const int32_t startS = std::clamp(static_cast<int32_t>(sf * len), 0, std::max(0, len - 64));
+    const int32_t endS = std::clamp(static_cast<int32_t>(ef * len), startS + 64, len);
+    const int32_t regLen = endS - startS;
+
+    // Global RMS to set an adaptive noise gate for rests
+    double totalSq = 0.0;
+    for (int32_t i = 0; i < regLen; i += 4) {
+        const float v = layer.samples[startS + i];
+        totalSq += static_cast<double>(v * v);
+    }
+    const float globalRms = std::sqrt(static_cast<float>(totalSq / std::max(1, regLen / 4)));
+    const float stepThresh = std::max(0.012f, globalRms * 0.42f);
+
+    const int minTau = std::max(24, static_cast<int>(sr / 1150.0f));
+    const int maxTau = std::min(1020, static_cast<int>(sr / 62.0f));
+
+    int lastMidi = -1;
+    for (int st = 0; st < kSynthSteps; ++st) {
+        const int32_t segStart = startS + (regLen * st) / kSynthSteps;
+        const int32_t segLen = std::min<int32_t>(2048, endS - segStart);
+        if (segLen < maxTau + 64) continue;
+
+        float segSq = 0.0f;
+        for (int32_t i = 0; i < segLen; i += 2) {
+            const float v = layer.samples[segStart + i];
+            segSq += v * v;
+        }
+        const float segRms = std::sqrt(segSq / static_cast<float>(segLen / 2));
+        if (segRms < stepThresh) {
+            synth_.setSeqStep(0, st, -1);
+            continue;
+        }
+
+        // YIN CMNDF pitch detection on this step window
+        const int halfW = segLen / 2;
+        const int limTau = std::min(maxTau, halfW - 2);
+        std::vector<float> cmndf(static_cast<size_t>(limTau + 1), 1.0f);
+        float runSum = 0.0f;
+        int bestTau = -1;
+        float bestVal = 1.0f;
+
+        for (int tau = 1; tau <= limTau; ++tau) {
+            float d = 0.0f;
+            for (int j = 0; j < halfW; j += 2) {
+                const float delta = layer.samples[segStart + j] - layer.samples[segStart + j + tau];
+                d += delta * delta;
+            }
+            runSum += d;
+            cmndf[tau] = (runSum > 1e-9f) ? (d * static_cast<float>(tau) / runSum) : 1.0f;
+        }
+
+        for (int tau = minTau; tau < limTau; ++tau) {
+            if (cmndf[tau] < 0.22f) {
+                while (tau + 1 < limTau && cmndf[tau + 1] < cmndf[tau]) ++tau;
+                bestTau = tau;
+                bestVal = cmndf[tau];
+                break;
+            }
+            if (cmndf[tau] < bestVal) {
+                bestVal = cmndf[tau];
+                bestTau = tau;
+            }
+        }
+
+        int midi = -1;
+        if (bestTau >= minTau && bestVal < 0.36f) {
+            const float freq = static_cast<float>(sr) / static_cast<float>(bestTau);
+            midi = std::clamp(static_cast<int>(std::lround(69.0f + 12.0f * std::log2(freq / 440.0f))), 36, 84);
+            // Avoid rapid identical note retriggers on held sustain unless amplitude jumped
+            if (midi == lastMidi && st > 0) {
+                const int32_t prevStart = startS + (regLen * (st - 1)) / kSynthSteps;
+                float prevPeak = 0.0f, curPeak = 0.0f;
+                for (int32_t k = 0; k < std::min<int32_t>(512, segLen); k += 2) {
+                    curPeak = std::max(curPeak, std::fabs(layer.samples[segStart + k]));
+                    prevPeak = std::max(prevPeak, std::fabs(layer.samples[prevStart + k]));
+                }
+                if (curPeak < prevPeak * 1.15f) midi = -1;
+            }
+            if (midi >= 0) lastMidi = midi;
+        }
+        notes[st] = midi;
+        synth_.setSeqStep(0, st, midi);
+    }
+
+    synth_.setEnabled(true);
+    return notes;
+}
+
+std::vector<int32_t> AudioEngine::extractLayerToDrums(int layerIdx, int targetPad) {
+    // Returns 6*16 flattened 0/1 drum grid after writing into DrumEngine
+    std::vector<int32_t> grid(kDrumPads * kDrumSteps, 0);
+    if (layerIdx < 0 || layerIdx >= kAudioLayers) return grid;
+
+    const auto& layer = layers_[layerIdx];
+    const int32_t len = layer.lengthFrames.load(std::memory_order_acquire);
+    if (len < 1024) return grid;
+
+    const float sf = layer.clipStartFrac.load(std::memory_order_relaxed);
+    const float ef = layer.clipEndFrac.load(std::memory_order_relaxed);
+    const int32_t startS = std::clamp(static_cast<int32_t>(sf * len), 0, std::max(0, len - 64));
+    const int32_t endS = std::clamp(static_cast<int32_t>(ef * len), startS + 64, len);
+    const int32_t regLen = endS - startS;
+
+    std::array<float, kDrumSteps> stepPeak{};
+    std::array<float, kDrumSteps> stepZcr{};
+    float maxPeak = 0.001f;
+
+    for (int st = 0; st < kDrumSteps; ++st) {
+        const int32_t s0 = startS + (regLen * st) / kDrumSteps;
+        const int32_t s1 = std::min(endS, startS + (regLen * (st + 1)) / kDrumSteps);
+        const int32_t n = std::max(1, s1 - s0);
+        float pk = 0.0f;
+        int zc = 0;
+        float prev = layer.samples[s0];
+        for (int32_t i = 1; i < n; ++i) {
+            const float cur = layer.samples[s0 + i];
+            pk = std::max(pk, std::fabs(cur));
+            if ((cur >= 0.0f && prev < 0.0f) || (cur < 0.0f && prev >= 0.0f)) ++zc;
+            prev = cur;
+        }
+        stepPeak[st] = pk;
+        stepZcr[st] = static_cast<float>(zc) / static_cast<float>(n); // 0..1 brightness proxy
+        maxPeak = std::max(maxPeak, pk);
+    }
+
+    const float hitThresh = std::max(0.025f, maxPeak * 0.28f);
+
+    if (targetPad < 0) {
+        drums_.clearScene(0);
+    } else {
+        for (int st = 0; st < kDrumSteps; ++st) drums_.setStep(0, targetPad, st, false);
+    }
+
+    for (int st = 0; st < kDrumSteps; ++st) {
+        // Trigger if strong peak AND either downbeat/new transient (higher than trailing tail)
+        const float prevPk = (st > 0) ? stepPeak[st - 1] : 0.0f;
+        const bool isTransient = (stepPeak[st] >= hitThresh) && (stepPeak[st] >= prevPk * 0.62f || st == 0);
+        if (isTransient) {
+            int pad = targetPad;
+            if (pad < 0) {
+                // Auto-classify by Zero-Crossing Rate: Low=Kick, Mid=Snare/Clap, High=Hi-Hat!
+                if (stepZcr[st] < 0.055f) pad = 0;      // Kick (deep thump)
+                else if (stepZcr[st] < 0.145f) pad = 1; // Snare / Clap
+                else pad = 2;                           // Closed Hi-Hat (crisp high transient)
+            }
+            if (pad >= 0 && pad < kDrumPads) {
+                drums_.setStep(0, pad, st, true);
+            }
+        }
+    }
+
+    drums_.setEnabled(true);
+    for (int p = 0; p < kDrumPads; ++p) {
+        for (int st = 0; st < kDrumSteps; ++st) {
+            grid[p * kDrumSteps + st] = drums_.getStep(0, p, st) ? 1 : 0;
+        }
+    }
+    return grid;
 }
 
 // ── Drums & Poly Synth ─────────────────────────────────────────────────────
@@ -646,10 +1069,8 @@ void AudioEngine::drainInputStream(int32_t numFrames) {
                 (mode == InputChannelMode::MonoLeft ? l : 0.5f * (l + r));
         }
         s = std::clamp(s * inGain, -1.0f, 1.0f);
-        // Feed chromatic tuner BEFORE noise gate so quiet strings still tune cleanly
         tuner_.pushSample(s);
 
-        // Optional global input noise gate (silences room hiss before recording)
         if (gateKnob > 0.01f && calState_.load(std::memory_order_relaxed) != 1) {
             const float a = std::fabs(s);
             inGateEnv_ += ((a > inGateEnv_) ? 0.012f : 0.0004f) * (a - inGateEnv_);
@@ -730,6 +1151,8 @@ void AudioEngine::finalizeLayerRecording(int layerIdx, bool manualStop) {
         layer.lengthFrames.store(finalFrames, std::memory_order_release);
         layer.lengthBars.store(bars, std::memory_order_release);
         layer.recordedBpm.store(clock_.bpm(), std::memory_order_release);
+        layer.clipStartFrac.store(0.0f, std::memory_order_relaxed);
+        layer.clipEndFrac.store(1.0f, std::memory_order_relaxed);
         layer.reader.reset();
     }
 
@@ -746,7 +1169,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     auto* out = static_cast<float*>(audioData);
     drainInputStream(numFrames);
 
-    // Special path: Automatic Round-Trip Latency Calibration
     if (calState_.load(std::memory_order_acquire) == 1) {
         for (int32_t f = 0; f < numFrames; ++f) {
             float micIn = 0.0f;
@@ -762,7 +1184,18 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float masterG = masterGain_.load(std::memory_order_relaxed);
     const float bpm = clock_.bpm();
     const bool isArrange = arrangeMode_.load(std::memory_order_acquire);
+    const bool followOn = followEnabled_.load(std::memory_order_relaxed) && !isArrange;
     const size_t capSize = captureRing_.size();
+
+    // Update 64-step Parameter Automation once per 96-frame audio block (~2ms smooth control rate!)
+    if (clock_.isPlaying() && !clock_.isCountIn()) {
+        const float prog = (clock_.samplesPerLoop() > 0 && !clock_.isFreeLength())
+            ? static_cast<float>(clock_.sampleInLoop()) / static_cast<float>(clock_.samplesPerLoop())
+            : 0.0f;
+        for (int t = 0; t < kTotalTracks; ++t) {
+            applyTrackAutomation(t, prog);
+        }
+    }
 
     bool anySolo = false;
     for (int t = 0; t < kTotalTracks; ++t) {
@@ -787,7 +1220,16 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
 
         const auto tick = clock_.advanceOneSample();
 
-        // Always record into Retrospective CAPTURE circular buffer while jamming!
+        // Loop wrap: evaluate Trigger Conditions & Ableton Follow Actions!
+        if (tick.loopWrapped && !isArrange) {
+            evaluateLoopWrapLogic();
+        }
+
+        const uint32_t sceneMask = followOn
+            ? followScenes_[std::clamp(activeScene_.load(std::memory_order_relaxed), 0, kFollowScenes - 1)].trackMask.load(std::memory_order_relaxed)
+            : 0xFFu;
+
+        // Always record into Retrospective CAPTURE circular buffer while jamming
         if (clock_.isPlaying() && !tick.isCountIn && !isArrange && capSize > 0) {
             const int64_t cw = captureWriteTotal_.load(std::memory_order_relaxed);
             captureRing_[static_cast<size_t>(cw % capSize)] = micIn;
@@ -799,8 +1241,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         if (clock_.isPlaying() && !tick.isCountIn && tick.step16 >= 0) {
             telemetryStep16_.store(tick.step16, std::memory_order_relaxed);
             if (!isArrange) {
-                drums_.onStepTick(0, tick.step16);
-                synth_.onStepTick(0, tick.step16);
+                if ((sceneMask & (1u << kDrumTrackIdx)) != 0u) drums_.onStepTick(0, tick.step16);
+                if ((sceneMask & (1u << kSynthTrackIdx)) != 0u) synth_.onStepTick(0, tick.step16);
             } else {
                 const int curBar = static_cast<int>(arrangeSamplePos_ / spb);
                 bool drumHere = false, synthHere = false;
@@ -816,7 +1258,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             }
         }
 
-        // Recording state transitions
+        // Recording state transitions (Bar 1.1 quantized drop-in!)
         const int rl = recLayer_.load(std::memory_order_acquire);
         if (rl >= 0 && rl < kAudioLayers) {
             if (tick.countInFinished) {
@@ -843,11 +1285,13 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         float mixL = tick.clickSample;
         float mixR = tick.clickSample;
 
-        // 1. Audio Layers (0..5) with Time-Stretch, Tape Modes (0.5x/1x/2x/REV), and Micro-Nudge!
+        // 1. Audio Layers (0..5) with Non-Destructive Crop, Time-Stretch, Tape FX, Trigger Conditions & Follow Actions!
         for (int t = 0; t < kAudioLayers; ++t) {
             auto& tr = tracks_[t];
             auto& layer = layers_[t];
-            const bool audible = anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed);
+            const bool inScene = ((sceneMask & (1u << t)) != 0u);
+            const bool condOk = isArrange || layer.condActivePass.load(std::memory_order_relaxed);
+            const bool audible = inScene && condOk && (anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed));
             const float targetGain = audible ? tr.gain.load(std::memory_order_relaxed) : 0.0f;
             tr.smoothedGain += 0.005f * (targetGain - tr.smoothedGain);
 
@@ -881,8 +1325,13 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
                     } else if (st == LayerState::Playing) {
                         const int32_t len = layer.lengthFrames.load(std::memory_order_relaxed);
                         if (len > 0) {
+                            const float sf = layer.clipStartFrac.load(std::memory_order_relaxed);
+                            const float ef = layer.clipEndFrac.load(std::memory_order_relaxed);
+                            const int32_t startS = std::clamp(static_cast<int32_t>(sf * len), 0, std::max(0, len - 64));
+                            const int32_t endS = std::clamp(static_cast<int32_t>(ef * len), startS + 64, len);
+                            const int32_t regLen = endS - startS;
                             const int64_t logicalPos = clock_.totalSamplesElapsed() + nudge;
-                            sig = layer.reader.readSample(layer.samples, len, logicalPos, bpmRatio, spMode, rev);
+                            sig = layer.reader.readSampleRegion(layer.samples, startS, regLen, logicalPos, bpmRatio, spMode, rev);
                         }
                     }
                 }
@@ -890,12 +1339,17 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
                 const int curBar = static_cast<int>(arrangeSamplePos_ / spb);
                 const int32_t layerLen = layer.lengthFrames.load(std::memory_order_relaxed);
                 if (layerLen > 0) {
+                    const float sf = layer.clipStartFrac.load(std::memory_order_relaxed);
+                    const float ef = layer.clipEndFrac.load(std::memory_order_relaxed);
+                    const int32_t startS = std::clamp(static_cast<int32_t>(sf * layerLen), 0, std::max(0, layerLen - 64));
+                    const int32_t endS = std::clamp(static_cast<int32_t>(ef * layerLen), startS + 64, layerLen);
+                    const int32_t regLen = endS - startS;
                     for (int c = 0; c < arrCount; ++c) {
                         const auto& cl = arrangeClips_[arrBuf][c];
                         if (cl.trackIdx == t && curBar >= cl.startBar && curBar < cl.startBar + cl.lengthBars) {
                             const int64_t offsetInClip = arrangeSamplePos_ - static_cast<int64_t>(cl.startBar) * spb;
                             const int64_t logicalPos = static_cast<int64_t>(cl.trimStartBars) * spb + offsetInClip + nudge;
-                            sig += layer.reader.readSample(layer.samples, layerLen, logicalPos, bpmRatio, spMode, rev) * cl.gain;
+                            sig += layer.reader.readSampleRegion(layer.samples, startS, regLen, logicalPos, bpmRatio, spMode, rev) * cl.gain;
                         }
                     }
                 }
@@ -920,7 +1374,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         // 2. Track 6: ABE Drum Rack / 808
         {
             auto& tr = tracks_[kDrumTrackIdx];
-            const bool audible = anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed);
+            const bool inScene = ((sceneMask & (1u << kDrumTrackIdx)) != 0u);
+            const bool audible = inScene && (anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed));
             tr.smoothedGain += 0.005f * ((audible ? tr.gain.load(std::memory_order_relaxed) : 0.0f) - tr.smoothedGain);
             const float d = drums_.renderSample();
             float l = d, r = d;
@@ -935,7 +1390,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         // 3. Track 7: 4-Voice Poly Synth
         {
             auto& tr = tracks_[kSynthTrackIdx];
-            const bool audible = anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed);
+            const bool inScene = ((sceneMask & (1u << kSynthTrackIdx)) != 0u);
+            const bool audible = inScene && (anySolo ? tr.solo.load(std::memory_order_relaxed) : !tr.muted.load(std::memory_order_relaxed));
             tr.smoothedGain += 0.005f * ((audible ? tr.gain.load(std::memory_order_relaxed) : 0.0f) - tr.smoothedGain);
             const float s = synth_.renderSample();
             float l = s, r = s;
@@ -967,6 +1423,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     masterPeakL_.store(std::max(outPkL, masterPeakL_.load(std::memory_order_relaxed) * 0.85f), std::memory_order_relaxed);
     masterPeakR_.store(std::max(outPkR, masterPeakR_.load(std::memory_order_relaxed) * 0.85f), std::memory_order_relaxed);
     telemetryPlaying_.store(clock_.isPlaying(), std::memory_order_relaxed);
+
     const bool waitingLoop = recWaitingForBoundary_.load(std::memory_order_relaxed);
     if (clock_.isCountIn()) {
         telemetryCountIn_.store(true, std::memory_order_relaxed);
@@ -983,6 +1440,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         telemetryCountIn_.store(false, std::memory_order_relaxed);
         telemetryCountInBeat_.store(0, std::memory_order_relaxed);
     }
+
     telemetryBar_.store(clock_.currentBar(), std::memory_order_relaxed);
     telemetryBeat_.store(clock_.currentBeatInBar(), std::memory_order_relaxed);
 
@@ -1028,6 +1486,10 @@ EngineTelemetry AudioEngine::getTelemetry() const {
     t.captureReady = captureWriteTotal_.load(std::memory_order_relaxed) >= clock_.samplesPerBar();
     t.calibrationState = calState_.load(std::memory_order_acquire);
     t.calibratedLatencyMs = calibratedLatencyMs_.load(std::memory_order_relaxed);
+    t.followEnabled = followEnabled_.load(std::memory_order_relaxed);
+    t.activeScene = activeScene_.load(std::memory_order_relaxed);
+    t.scenePassCount = scenePassCount_.load(std::memory_order_relaxed);
+    t.loopPassCount = loopPassCount_.load(std::memory_order_relaxed);
 
     for (int i = 0; i < kTotalTracks; ++i) t.trackPeaks[i] = tracks_[i].peakMeter.load(std::memory_order_relaxed);
     for (int l = 0; l < kAudioLayers; ++l) {
@@ -1190,25 +1652,9 @@ bool AudioEngine::renderOfflineWav(const std::string& path, bool useArrange, int
     std::array<TrackFxRack, kTotalTracks> fxCopies;
     for (int t = 0; t < kTotalTracks; ++t) {
         fxCopies[t].prepare(sr);
-        const auto& sp = tracks_[t].fx.params;
-        auto& dp = fxCopies[t].params;
-        dp.eqLowDb.store(sp.eqLowDb.load(std::memory_order_relaxed));
-        dp.eqMidDb.store(sp.eqMidDb.load(std::memory_order_relaxed));
-        dp.eqHighDb.store(sp.eqHighDb.load(std::memory_order_relaxed));
-        dp.filterCutoff.store(sp.filterCutoff.load(std::memory_order_relaxed));
-        dp.filterReso.store(sp.filterReso.load(std::memory_order_relaxed));
-        dp.ampMode.store(sp.ampMode.load(std::memory_order_relaxed));
-        dp.drive.store(sp.drive.load(std::memory_order_relaxed));
-        dp.comp.store(sp.comp.load(std::memory_order_relaxed));
-        dp.chorusMix.store(sp.chorusMix.load(std::memory_order_relaxed));
-        dp.phaserMix.store(sp.phaserMix.load(std::memory_order_relaxed));
-        dp.delayMix.store(sp.delayMix.load(std::memory_order_relaxed));
-        dp.delayFeedback.store(sp.delayFeedback.load(std::memory_order_relaxed));
-        dp.delayDiv.store(sp.delayDiv.load(std::memory_order_relaxed));
-        dp.reverbMix.store(sp.reverbMix.load(std::memory_order_relaxed));
-        dp.reverbSize.store(sp.reverbSize.load(std::memory_order_relaxed));
-        dp.noiseGate.store(sp.noiseGate.load(std::memory_order_relaxed));
-        dp.octaveMix.store(sp.octaveMix.load(std::memory_order_relaxed));
+        for (int p = 0; p < kFxParamCount; ++p) {
+            fxCopies[t].setParam(p, tracks_[t].liveFxValues[p].load(std::memory_order_relaxed));
+        }
     }
 
     std::array<TimeStretchReader, kAudioLayers> offReaders;
@@ -1233,9 +1679,28 @@ bool AudioEngine::renderOfflineWav(const std::string& path, bool useArrange, int
     std::vector<int16_t> pcm;
     pcm.reserve(static_cast<size_t>(totalFrames) * 2u);
     const float masterG = masterGain_.load(std::memory_order_relaxed);
+    const int64_t loopLenSamples = std::max<int64_t>(1, clock_.samplesPerLoop());
     int lastStep = -1;
 
     for (int64_t f = 0; f < totalFrames; ++f) {
+        // Apply parameter automation every 64 frames in offline render too!
+        if ((f & 63) == 0) {
+            const float prog = static_cast<float>(f % loopLenSamples) / static_cast<float>(loopLenSamples);
+            const float aPos = prog * static_cast<float>(kAutoSteps);
+            const int s0 = static_cast<int>(aPos) % kAutoSteps;
+            const int s1 = (s0 + 1) % kAutoSteps;
+            const float fr = aPos - std::floor(aPos);
+            for (int t = 0; t < kTotalTracks; ++t) {
+                for (int p = 0; p < kFxParamCount; ++p) {
+                    if (tracks_[t].autoHasData[p].load(std::memory_order_relaxed)) {
+                        const float v0 = tracks_[t].autoValues[p][s0].load(std::memory_order_relaxed);
+                        const float v1 = tracks_[t].autoValues[p][s1].load(std::memory_order_relaxed);
+                        fxCopies[t].setParam(p, (p == 5 || p == 12) ? v0 : (v0 + (v1 - v0) * fr));
+                    }
+                }
+            }
+        }
+
         const int curBar = static_cast<int>(f / spb);
         const int step16 = static_cast<int>(((f % spb) * 16) / spb);
         if (step16 != lastStep) {
@@ -1267,11 +1732,16 @@ bool AudioEngine::renderOfflineWav(const std::string& path, bool useArrange, int
             const int32_t spMode = layers_[t].speedMode.load(std::memory_order_relaxed);
             const bool rev = layers_[t].reverse.load(std::memory_order_relaxed);
             const int32_t nudge = layers_[t].nudgeSamples.load(std::memory_order_relaxed);
+            const float sf = layers_[t].clipStartFrac.load(std::memory_order_relaxed);
+            const float ef = layers_[t].clipEndFrac.load(std::memory_order_relaxed);
+            const int32_t startS = std::clamp(static_cast<int32_t>(sf * len), 0, std::max(0, len - 64));
+            const int32_t endS = std::clamp(static_cast<int32_t>(ef * len), startS + 64, len);
+            const int32_t regLen = endS - startS;
 
             float sig = 0.0f;
             if (!doArrange) {
                 if (layers_[t].state.load(std::memory_order_relaxed) == static_cast<int32_t>(LayerState::Playing)) {
-                    sig = offReaders[t].readSample(layers_[t].samples, len, f + nudge, bpmRatio, spMode, rev);
+                    sig = offReaders[t].readSampleRegion(layers_[t].samples, startS, regLen, f + nudge, bpmRatio, spMode, rev);
                 }
             } else {
                 for (int c = 0; c < arrCount; ++c) {
@@ -1279,7 +1749,7 @@ bool AudioEngine::renderOfflineWav(const std::string& path, bool useArrange, int
                     if (cl.trackIdx == t && curBar >= cl.startBar && curBar < cl.startBar + cl.lengthBars) {
                         const int64_t off = f - static_cast<int64_t>(cl.startBar) * spb;
                         const int64_t logicalPos = static_cast<int64_t>(cl.trimStartBars) * spb + off + nudge;
-                        sig += offReaders[t].readSample(layers_[t].samples, len, logicalPos, bpmRatio, spMode, rev) * cl.gain;
+                        sig += offReaders[t].readSampleRegion(layers_[t].samples, startS, regLen, logicalPos, bpmRatio, spMode, rev) * cl.gain;
                     }
                 }
             }
